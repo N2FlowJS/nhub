@@ -16,6 +16,7 @@
 #endif
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -90,6 +91,122 @@ HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json",
   return snap;
 }
 
+struct HubCliOptions {
+  std::string registry_path = "registry/apps.json";
+  std::string bin_dir = ".";
+  bool dump_status = false;
+  bool show_help = false;
+  bool show_version = false;
+};
+
+bool parse_hub_args(int argc, char **argv, HubCliOptions *opts) {
+  if (!opts) return false;
+  bool got_positional_registry = false;
+  for (int i = 1; i < argc; i++) {
+    const char *arg = argv[i];
+    if (std::strcmp(arg, "--help") == 0 || std::strcmp(arg, "-h") == 0) {
+      opts->show_help = true;
+      return true;
+    } else if (std::strcmp(arg, "--version") == 0 || std::strcmp(arg, "-v") == 0) {
+      opts->show_version = true;
+      return true;
+    } else if (std::strcmp(arg, "--dump-status") == 0) {
+      opts->dump_status = true;
+    } else if (std::strcmp(arg, "--bin-dir") == 0) {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "Missing value for --bin-dir\n");
+        return false;
+      }
+      opts->bin_dir = argv[++i];
+    } else if (std::strcmp(arg, "--registry") == 0) {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "Missing value for --registry\n");
+        return false;
+      }
+      opts->registry_path = argv[++i];
+      got_positional_registry = true;
+    } else if (arg[0] == '-') {
+      std::fprintf(stderr, "Unknown option: %s\n", arg);
+      return false;
+    } else if (!got_positional_registry) {
+      opts->registry_path = arg;
+      got_positional_registry = true;
+    } else {
+      std::fprintf(stderr, "Unexpected argument: %s\n", arg);
+      return false;
+    }
+  }
+  return true;
+}
+
+std::string json_escape(const std::string &s) {
+  std::string out;
+  out.reserve(s.size() + 8U);
+  for (unsigned char ch : s) {
+    switch (ch) {
+      case '"':
+        out += "\\\"";
+        break;
+      case '\\':
+        out += "\\\\";
+        break;
+      case '\b':
+        out += "\\b";
+        break;
+      case '\f':
+        out += "\\f";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\r':
+        out += "\\r";
+        break;
+      case '\t':
+        out += "\\t";
+        break;
+      default:
+        if (ch < 0x20U) {
+          char esc[8];
+          std::snprintf(esc, sizeof(esc), "\\u%04x", static_cast<unsigned int>(ch));
+          out += esc;
+        } else {
+          out += static_cast<char>(ch);
+        }
+        break;
+    }
+  }
+  return out;
+}
+
+void print_hub_status_json(const HubSnapshot &snap) {
+  std::string esc_org = json_escape(snap.organization);
+  std::string esc_src = json_escape(snap.source);
+  std::printf(
+      "{\"organization\":\"%s\",\"source\":\"%s\",\"app_count\":%zu,"
+      "\"total_installed\":%zu,\"total_bins\":%zu,\"apps\":[",
+      esc_org.c_str(),
+      esc_src.c_str(),
+      snap.apps.size(),
+      snap.total_installed,
+      snap.total_bins);
+  for (size_t i = 0U; i < snap.apps.size(); i++) {
+    const auto &a = snap.apps[i];
+    std::string esc_id = json_escape(a.id);
+    std::string esc_repo = json_escape(a.repo);
+    std::printf(
+        "%s{\"id\":\"%s\",\"repo\":\"%s\",\"port\":%u,"
+        "\"installed_bins\":%zu,\"target_bins\":%zu}",
+        i == 0U ? "" : ",",
+        esc_id.c_str(),
+        esc_repo.c_str(),
+        static_cast<unsigned>(a.port),
+        a.installed_bins,
+        a.target_bins);
+  }
+  std::printf("]}\n");
+}
+
 }  // namespace
 
 #ifdef _WIN32
@@ -97,19 +214,63 @@ HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json",
 namespace {
 
 constexpr int ID_BTN_THEME = 101;
+constexpr int ID_BTN_RELOAD = 102;
 constexpr int ID_BTN_BASE = 200;
 
 struct WinState {
   bool dark = false;
+  std::string registry_path = "registry/apps.json";
+  std::string bin_dir = ".";
   HubSnapshot snap;
 #ifdef NHUB_HAS_NUI
   nui::win32::Win32Theme theme;
 #endif
+  HWND btn_reload = nullptr;
   HWND btn_theme = nullptr;
   std::vector<HWND> btn_releases;
 };
 
 static WinState g_win;
+
+void layout_win_controls(HWND hwnd) {
+  RECT rc;
+  GetClientRect(hwnd, &rc);
+  int w = rc.right - rc.left;
+  if (w < 320) w = 320;
+  if (g_win.btn_reload) {
+    MoveWindow(g_win.btn_reload, w - 208, 22, 84, 26, TRUE);
+  }
+  if (g_win.btn_theme) {
+    MoveWindow(g_win.btn_theme, w - 114, 22, 90, 26, TRUE);
+  }
+  int y = 160;
+  for (size_t i = 0; i < g_win.btn_releases.size(); i++) {
+    if (g_win.btn_releases[i]) {
+      MoveWindow(g_win.btn_releases[i], w - 126, y + 24, 90, 28, TRUE);
+    }
+    y += 92;
+  }
+}
+
+void rebuild_release_buttons(HWND hwnd) {
+  for (HWND b : g_win.btn_releases) {
+    if (b) DestroyWindow(b);
+  }
+  g_win.btn_releases.clear();
+  RECT rc;
+  GetClientRect(hwnd, &rc);
+  int w = rc.right - rc.left;
+  if (w < 320) w = 320;
+  int y = 160;
+  for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
+    HWND b = CreateWindowW(L"BUTTON", L"Releases", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                           w - 126, y + 24, 90, 28, hwnd,
+                           reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_BASE + static_cast<int>(i))),
+                           nullptr, nullptr);
+    g_win.btn_releases.push_back(b);
+    y += 92;
+  }
+}
 
 void paint_hub_window(HWND hwnd, HDC hdc) {
   RECT rc;
@@ -130,15 +291,39 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
   SetBkMode(hdc, TRANSPARENT);
   HFONT oldf = reinterpret_cast<HFONT>(SelectObject(hdc, g_win.theme.font_title));
   SetTextColor(hdc, p.accent_text);
-  TextOutW(hdc, 20, 14, L"nhub — N2FlowJS Hub", 19);
+  TextOutW(hdc, 20, 14, L"nhub \x2014 N2FlowJS Hub", 19);
   SelectObject(hdc, g_win.theme.font_mono);
   SetTextColor(hdc, p.text_muted);
   TextOutW(hdc, 20, 40, L"Central Updater, SHA-256 Verifier & Launcher", 44);
 
-  RECT badge_rc = {w - 220, 22, w - 130, 48};
-  nui::win32::draw_badge(hdc, badge_rc, L"READY", g_win.theme.font_bold, p, true);
+  if (w >= 460) {
+    RECT badge_rc = {w - 306, 22, w - 218, 48};
+    nui::win32::draw_badge(hdc, badge_rc, L"READY", g_win.theme.font_bold, p, true);
+  }
 
-  int y = 88;
+  /* 3-card KPI row matching GTK3 Studio */
+  int inner_w = (w > 40) ? (w - 40) : 300;
+  int gap = 12;
+  int card_w = (inner_w - 2 * gap) / 3;
+  std::string installed_str =
+      std::to_string(g_win.snap.total_installed) + " / " + std::to_string(g_win.snap.total_bins);
+  std::string count_str = std::to_string(g_win.snap.apps.size());
+  const char *kpi_labels[3] = {"MANAGED APPS", "INSTALLED BINS", "REGISTRY SOURCE"};
+  const std::string kpi_vals[3] = {count_str, installed_str, g_win.snap.source};
+  for (int k = 0; k < 3; k++) {
+    int x0 = 20 + k * (card_w + gap);
+    RECT krc = {x0, 82, x0 + card_w, 144};
+    nui::win32::draw_card(hdc, krc, p);
+    SelectObject(hdc, g_win.theme.font_bold);
+    SetTextColor(hdc, p.text_muted);
+    TextOutA(hdc, x0 + 14, 92, kpi_labels[k], static_cast<int>(std::strlen(kpi_labels[k])));
+    SelectObject(hdc, g_win.theme.font_ui);
+    SetTextColor(hdc, p.accent_text);
+    RECT vrc = {x0 + 14, 114, x0 + card_w - 10, 138};
+    DrawTextA(hdc, kpi_vals[k].c_str(), -1, &vrc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+  }
+
+  int y = 160;
   for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
     RECT card = {20, y, w - 20, y + 76};
     nui::win32::draw_card(hdc, card, p);
@@ -157,6 +342,7 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
   }
   SelectObject(hdc, oldf);
 #else
+  (void)hwnd;
   (void)w;
   HBRUSH br = CreateSolidBrush(RGB(243, 245, 248));
   FillRect(hdc, &rc, br);
@@ -170,25 +356,29 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 #ifdef NHUB_HAS_NUI
       g_win.theme.init("nhub");
 #endif
-      RECT rc;
-      GetClientRect(hwnd, &rc);
-      int w = rc.right - rc.left;
+      g_win.btn_reload = CreateWindowW(L"BUTTON", L"Reload", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                       0, 0, 84, 26, hwnd,
+                                       reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_RELOAD)), nullptr, nullptr);
       g_win.btn_theme = CreateWindowW(L"BUTTON", L"Dark", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                      w - 116, 22, 92, 26, hwnd,
+                                      0, 0, 90, 26, hwnd,
                                       reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_THEME)), nullptr, nullptr);
-      int y = 88;
-      for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
-        HWND b = CreateWindowW(L"BUTTON", L"Releases", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                               w - 126, y + 24, 90, 28, hwnd,
-                               reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_BASE + static_cast<int>(i))),
-                               nullptr, nullptr);
-        g_win.btn_releases.push_back(b);
-        y += 92;
-      }
+      rebuild_release_buttons(hwnd);
+      layout_win_controls(hwnd);
       return 0;
     }
+    case WM_SIZE:
+      layout_win_controls(hwnd);
+      InvalidateRect(hwnd, nullptr, TRUE);
+      return 0;
     case WM_COMMAND: {
       int id = LOWORD(wp);
+      if (id == ID_BTN_RELOAD) {
+        g_win.snap = load_hub_snapshot(g_win.registry_path.c_str(), g_win.bin_dir.c_str());
+        rebuild_release_buttons(hwnd);
+        layout_win_controls(hwnd);
+        InvalidateRect(hwnd, nullptr, TRUE);
+        return 0;
+      }
       if (id == ID_BTN_THEME) {
         g_win.dark = !g_win.dark;
 #ifdef NHUB_HAS_NUI
@@ -231,7 +421,18 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }  // namespace
 
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
-  g_win.snap = load_hub_snapshot();
+  HubCliOptions opts;
+  if (__argc > 1 && __argv != nullptr) {
+    if (!parse_hub_args(__argc, __argv, &opts)) {
+      return 1;
+    }
+    if (opts.show_help || opts.show_version) {
+      return 0;
+    }
+  }
+  g_win.registry_path = opts.registry_path;
+  g_win.bin_dir = opts.bin_dir;
+  g_win.snap = load_hub_snapshot(g_win.registry_path.c_str(), g_win.bin_dir.c_str());
   WNDCLASSW wc = {};
   wc.lpfnWndProc = hub_wndproc;
   wc.hInstance = hInst;
@@ -241,9 +442,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
 
   HWND hwnd = CreateWindowW(
       L"NHubStudioWindow",
-      L"nhub — N2FlowJS Hub v" NHUB_VERSION_STR,
+      L"nhub \x2014 N2FlowJS Hub v" NHUB_VERSION_STR,
       WS_OVERLAPPEDWINDOW,
-      CW_USEDEFAULT, CW_USEDEFAULT, 760, 440,
+      CW_USEDEFAULT, CW_USEDEFAULT, 780, 500,
       nullptr, nullptr, hInst, nullptr);
   if (!hwnd) return 1;
   ShowWindow(hwnd, nShow);
@@ -354,119 +555,27 @@ void on_reload_registry(GtkButton *, gpointer data) {
   populate_apps(st);
 }
 
-std::string json_escape(const std::string &s) {
-  std::string out;
-  out.reserve(s.size() + 8U);
-  for (unsigned char ch : s) {
-    switch (ch) {
-      case '"':
-        out += "\\\"";
-        break;
-      case '\\':
-        out += "\\\\";
-        break;
-      case '\b':
-        out += "\\b";
-        break;
-      case '\f':
-        out += "\\f";
-        break;
-      case '\n':
-        out += "\\n";
-        break;
-      case '\r':
-        out += "\\r";
-        break;
-      case '\t':
-        out += "\\t";
-        break;
-      default:
-        if (ch < 0x20U) {
-          char esc[8];
-          std::snprintf(esc, sizeof(esc), "\\u%04x", static_cast<unsigned int>(ch));
-          out += esc;
-        } else {
-          out += static_cast<char>(ch);
-        }
-        break;
-    }
-  }
-  return out;
-}
-
 }  // namespace
 
 int main(int argc, char **argv) {
-  std::string registry_path = "registry/apps.json";
-  std::string bin_dir = ".";
-  bool dump_status = false;
-  bool got_positional_registry = false;
-
-  for (int i = 1; i < argc; i++) {
-    const char *arg = argv[i];
-    if (std::strcmp(arg, "--help") == 0 || std::strcmp(arg, "-h") == 0) {
-      std::printf(
-          "nhub-studio v%s\n"
-          "Usage: %s [apps.json | --registry <apps.json>] [--bin-dir <dir>] [--dump-status]\n",
-          NHUB_VERSION_STR, argv[0]);
-      return 0;
-    } else if (std::strcmp(arg, "--version") == 0 || std::strcmp(arg, "-v") == 0) {
-      std::printf("nhub-studio %s\n", NHUB_VERSION_STR);
-      return 0;
-    } else if (std::strcmp(arg, "--dump-status") == 0) {
-      dump_status = true;
-    } else if (std::strcmp(arg, "--bin-dir") == 0) {
-      if (i + 1 >= argc) {
-        std::fprintf(stderr, "Missing value for --bin-dir\n");
-        return 1;
-      }
-      bin_dir = argv[++i];
-    } else if (std::strcmp(arg, "--registry") == 0) {
-      if (i + 1 >= argc) {
-        std::fprintf(stderr, "Missing value for --registry\n");
-        return 1;
-      }
-      registry_path = argv[++i];
-      got_positional_registry = true;
-    } else if (arg[0] == '-') {
-      std::fprintf(stderr, "Unknown option: %s\n", arg);
-      return 1;
-    } else if (!got_positional_registry) {
-      registry_path = arg;
-      got_positional_registry = true;
-    } else {
-      std::fprintf(stderr, "Unexpected argument: %s\n", arg);
-      return 1;
-    }
+  HubCliOptions opts;
+  if (!parse_hub_args(argc, argv, &opts)) {
+    return 1;
   }
-
-  if (dump_status) {
-    HubSnapshot snap = load_hub_snapshot(registry_path.c_str(), bin_dir.c_str());
-    std::string esc_org = json_escape(snap.organization);
-    std::string esc_src = json_escape(snap.source);
+  if (opts.show_help) {
     std::printf(
-        "{\"organization\":\"%s\",\"source\":\"%s\",\"app_count\":%zu,"
-        "\"total_installed\":%zu,\"total_bins\":%zu,\"apps\":[",
-        esc_org.c_str(),
-        esc_src.c_str(),
-        snap.apps.size(),
-        snap.total_installed,
-        snap.total_bins);
-    for (size_t i = 0U; i < snap.apps.size(); i++) {
-      const auto &a = snap.apps[i];
-      std::string esc_id = json_escape(a.id);
-      std::string esc_repo = json_escape(a.repo);
-      std::printf(
-          "%s{\"id\":\"%s\",\"repo\":\"%s\",\"port\":%u,"
-          "\"installed_bins\":%zu,\"target_bins\":%zu}",
-          i == 0U ? "" : ",",
-          esc_id.c_str(),
-          esc_repo.c_str(),
-          static_cast<unsigned>(a.port),
-          a.installed_bins,
-          a.target_bins);
-    }
-    std::printf("]}\n");
+        "nhub-studio v%s\n"
+        "Usage: %s [apps.json | --registry <apps.json>] [--bin-dir <dir>] [--dump-status]\n",
+        NHUB_VERSION_STR, argv[0]);
+    return 0;
+  }
+  if (opts.show_version) {
+    std::printf("nhub-studio %s\n", NHUB_VERSION_STR);
+    return 0;
+  }
+  if (opts.dump_status) {
+    HubSnapshot snap = load_hub_snapshot(opts.registry_path.c_str(), opts.bin_dir.c_str());
+    print_hub_status_json(snap);
     return 0;
   }
 
@@ -476,8 +585,8 @@ int main(int argc, char **argv) {
 #endif
 
   GtkHubState st;
-  st.registry_path = registry_path;
-  st.bin_dir = bin_dir;
+  st.registry_path = opts.registry_path;
+  st.bin_dir = opts.bin_dir;
   st.snap = load_hub_snapshot(st.registry_path.c_str(), st.bin_dir.c_str());
 
   st.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);

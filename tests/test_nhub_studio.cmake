@@ -87,6 +87,24 @@ if(NOT RC_VER EQUAL 0 OR NOT OUT_VER MATCHES "^nhub-studio ")
   message(FATAL_ERROR "nhub-studio --version failed (${RC_VER}): ${OUT_VER}")
 endif()
 
+execute_process(
+  COMMAND "${PROG}" --help
+  RESULT_VARIABLE RC_HELP
+  OUTPUT_VARIABLE OUT_HELP
+)
+if(NOT RC_HELP EQUAL 0 OR NOT OUT_HELP MATCHES "Usage:")
+  message(FATAL_ERROR "nhub-studio --help failed (${RC_HELP}): ${OUT_HELP}")
+endif()
+
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" "extra_positional"
+  RESULT_VARIABLE RC_EXTRA
+  ERROR_VARIABLE ERR_EXTRA
+)
+if(RC_EXTRA EQUAL 0 OR NOT ERR_EXTRA MATCHES "Unexpected argument")
+  message(FATAL_ERROR "Expected extra positional failure: ${RC_EXTRA} ${ERR_EXTRA}")
+endif()
+
 execute_process(COMMAND "${PROG}" --bin-dir RESULT_VARIABLE RC_MISS_BIN ERROR_VARIABLE ERR_MISS_BIN)
 if(RC_MISS_BIN EQUAL 0 OR NOT ERR_MISS_BIN MATCHES "Missing value for --bin-dir")
   message(FATAL_ERROR "Expected --bin-dir missing value failure: ${RC_MISS_BIN} ${ERR_MISS_BIN}")
