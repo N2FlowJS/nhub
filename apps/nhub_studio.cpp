@@ -1,0 +1,399 @@
+#include "nhub.h"
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#ifdef NHUB_HAS_NUI
+#include "nui_win32.hpp"
+#endif
+#else
+#include <gtk/gtk.h>
+#ifdef NHUB_HAS_NUI
+#include "nui_gtk3.hpp"
+#endif
+#endif
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace {
+
+struct AppViewItem {
+  std::string id;
+  std::string repo;
+  unsigned short port = 0U;
+  size_t linux_bins = 0U;
+  size_t win_bins = 0U;
+  std::string description;
+  std::string releases_url;
+};
+
+struct HubSnapshot {
+  std::string organization = "N2FlowJS";
+  std::string source = "built-in";
+  std::vector<AppViewItem> apps;
+};
+
+HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json") {
+  HubSnapshot snap;
+  nhub_registry_t reg;
+  if (nhub_registry_load_file(registry_path, &reg)) {
+    snap.organization = reg.organization;
+    snap.source = registry_path;
+    for (size_t i = 0U; i < reg.app_count; i++) {
+      const nhub_registry_app_t *a = &reg.apps[i];
+      AppViewItem item;
+      item.id = a->id;
+      item.repo = a->repo;
+      item.port = a->default_port;
+      item.linux_bins = a->linux_bin_count;
+      item.win_bins = a->windows_bin_count;
+      item.description = a->description;
+      item.releases_url = std::string("https://github.com/") + a->repo + "/releases";
+      snap.apps.push_back(item);
+    }
+    nhub_registry_free(&reg);
+    return snap;
+  }
+
+  size_t count = 0U;
+  const nhub_app_entry_t *builtin = nhub_builtin_apps(&count);
+  for (size_t i = 0U; i < count; i++) {
+    AppViewItem item;
+    item.id = builtin[i].id;
+    item.repo = builtin[i].repo;
+    item.port = builtin[i].default_port;
+    item.description = builtin[i].summary;
+    item.releases_url = std::string("https://github.com/") + builtin[i].repo + "/releases";
+    snap.apps.push_back(item);
+  }
+  return snap;
+}
+
+}  // namespace
+
+#ifdef _WIN32
+
+namespace {
+
+constexpr int ID_BTN_THEME = 101;
+constexpr int ID_BTN_BASE = 200;
+
+struct WinState {
+  bool dark = false;
+  HubSnapshot snap;
+#ifdef NHUB_HAS_NUI
+  nui::win32::Win32Theme theme;
+#endif
+  HWND btn_theme = nullptr;
+  std::vector<HWND> btn_releases;
+};
+
+static WinState g_win;
+
+void paint_hub_window(HWND hwnd, HDC hdc) {
+  RECT rc;
+  GetClientRect(hwnd, &rc);
+  int w = rc.right - rc.left;
+#ifdef NHUB_HAS_NUI
+  const nui::Palette &p = g_win.theme.palette;
+  FillRect(hdc, &rc, g_win.theme.br_bg);
+  nui::draw_stripe(hdc, w, p);
+
+  RECT header = {0, 4, w, 68};
+  FillRect(hdc, &header, g_win.theme.br_surface);
+  RECT hline = {0, 68, w, 69};
+  HBRUSH br_bd = CreateSolidBrush(p.border);
+  FillRect(hdc, &hline, br_bd);
+  DeleteObject(br_bd);
+
+  SetBkMode(hdc, TRANSPARENT);
+  HFONT oldf = reinterpret_cast<HFONT>(SelectObject(hdc, g_win.theme.font_title));
+  SetTextColor(hdc, p.accent_text);
+  TextOutW(hdc, 20, 14, L"nhub — N2FlowJS Hub", 19);
+  SelectObject(hdc, g_win.theme.font_mono);
+  SetTextColor(hdc, p.text_muted);
+  TextOutW(hdc, 20, 40, L"Central Updater, SHA-256 Verifier & Launcher", 44);
+
+  RECT badge_rc = {w - 220, 22, w - 130, 48};
+  nui::win32::draw_badge(hdc, badge_rc, L"READY", g_win.theme.font_bold, p, true);
+
+  int y = 88;
+  for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
+    RECT card = {20, y, w - 20, y + 76};
+    nui::win32::draw_card(hdc, card, p);
+    SelectObject(hdc, g_win.theme.font_bold);
+    SetTextColor(hdc, p.accent_text);
+    std::string line1 = g_win.snap.apps[i].id + "  (" + g_win.snap.apps[i].repo + ")  :" +
+                        std::to_string(g_win.snap.apps[i].port);
+    TextOutA(hdc, 36, y + 14, line1.c_str(), static_cast<int>(line1.size()));
+    SelectObject(hdc, g_win.theme.font_ui);
+    SetTextColor(hdc, p.text);
+    TextOutA(hdc, 36, y + 38, g_win.snap.apps[i].description.c_str(),
+             static_cast<int>(g_win.snap.apps[i].description.size()));
+    y += 92;
+  }
+  SelectObject(hdc, oldf);
+#else
+  (void)w;
+  HBRUSH br = CreateSolidBrush(RGB(243, 245, 248));
+  FillRect(hdc, &rc, br);
+  DeleteObject(br);
+#endif
+}
+
+LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  switch (msg) {
+    case WM_CREATE: {
+#ifdef NHUB_HAS_NUI
+      g_win.theme.init("nhub");
+#endif
+      RECT rc;
+      GetClientRect(hwnd, &rc);
+      int w = rc.right - rc.left;
+      g_win.btn_theme = CreateWindowW(L"BUTTON", L"Dark", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                      w - 116, 22, 92, 26, hwnd,
+                                      reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_THEME)), nullptr, nullptr);
+      int y = 88;
+      for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
+        HWND b = CreateWindowW(L"BUTTON", L"Releases", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                               w - 126, y + 24, 90, 28, hwnd,
+                               reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_BASE + static_cast<int>(i))),
+                               nullptr, nullptr);
+        g_win.btn_releases.push_back(b);
+        y += 92;
+      }
+      return 0;
+    }
+    case WM_COMMAND: {
+      int id = LOWORD(wp);
+      if (id == ID_BTN_THEME) {
+        g_win.dark = !g_win.dark;
+#ifdef NHUB_HAS_NUI
+        g_win.theme.set_dark(g_win.dark);
+#endif
+        SetWindowTextW(g_win.btn_theme, g_win.dark ? L"Light" : L"Dark");
+        InvalidateRect(hwnd, nullptr, TRUE);
+        return 0;
+      }
+      if (id >= ID_BTN_BASE && static_cast<size_t>(id - ID_BTN_BASE) < g_win.snap.apps.size()) {
+        const std::string &url = g_win.snap.apps[static_cast<size_t>(id - ID_BTN_BASE)].releases_url;
+#ifdef NHUB_HAS_NUI
+        (void)nui::win32::open_url_safe(url.c_str());
+#else
+        (void)url;
+#endif
+        return 0;
+      }
+      break;
+    }
+    case WM_PAINT: {
+      PAINTSTRUCT ps;
+      HDC hdc = BeginPaint(hwnd, &ps);
+      paint_hub_window(hwnd, hdc);
+      EndPaint(hwnd, &ps);
+      return 0;
+    }
+    case WM_DESTROY:
+#ifdef NHUB_HAS_NUI
+      g_win.theme.destroy();
+#endif
+      PostQuitMessage(0);
+      return 0;
+    default:
+      break;
+  }
+  return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+}  // namespace
+
+int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
+  g_win.snap = load_hub_snapshot();
+  WNDCLASSW wc = {};
+  wc.lpfnWndProc = hub_wndproc;
+  wc.hInstance = hInst;
+  wc.lpszClassName = L"NHubStudioWindow";
+  wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+  RegisterClassW(&wc);
+
+  HWND hwnd = CreateWindowW(
+      L"NHubStudioWindow",
+      L"nhub — N2FlowJS Hub v" NHUB_VERSION_STR,
+      WS_OVERLAPPEDWINDOW,
+      CW_USEDEFAULT, CW_USEDEFAULT, 760, 440,
+      nullptr, nullptr, hInst, nullptr);
+  if (!hwnd) return 1;
+  ShowWindow(hwnd, nShow);
+  UpdateWindow(hwnd);
+
+  MSG msg;
+  while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    TranslateMessage(&msg);
+    DispatchMessageW(&msg);
+  }
+  return static_cast<int>(msg.wParam);
+}
+
+#else
+
+namespace {
+
+struct GtkHubState {
+  bool dark = false;
+  GtkWidget *window = nullptr;
+  GtkWidget *theme_btn = nullptr;
+  GtkWidget *apps_box = nullptr;
+  GtkWidget *kpi_count = nullptr;
+  GtkWidget *kpi_source = nullptr;
+  HubSnapshot snap;
+};
+
+void on_open_releases(GtkButton *, gpointer data) {
+  const char *url = static_cast<const char *>(data);
+#ifdef NHUB_HAS_NUI
+  nui::gtk3::open_url_safe(url);
+#else
+  if (url && url[0] != '\0') {
+    (void)gtk_show_uri_on_window(nullptr, url, GDK_CURRENT_TIME, nullptr);
+  }
+#endif
+}
+
+void on_toggle_theme(GtkButton *, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  st->dark = !st->dark;
+#ifdef NHUB_HAS_NUI
+  nui::gtk3::set_dark_mode(st->window, st->dark);
+#endif
+  gtk_button_set_label(GTK_BUTTON(st->theme_btn), st->dark ? "Light" : "Dark");
+}
+
+void populate_apps(GtkHubState *st) {
+  GList *children = gtk_container_get_children(GTK_CONTAINER(st->apps_box));
+  for (GList *it = children; it != nullptr; it = it->next) {
+    gtk_widget_destroy(GTK_WIDGET(it->data));
+  }
+  g_list_free(children);
+
+  std::string count_str = std::to_string(st->snap.apps.size());
+  gtk_label_set_text(GTK_LABEL(st->kpi_count), count_str.c_str());
+  gtk_label_set_text(GTK_LABEL(st->kpi_source), st->snap.source.c_str());
+
+  for (const auto &app : st->snap.apps) {
+    std::string heading = app.id + "  (" + app.repo + ")  :" + std::to_string(app.port);
+#ifdef NHUB_HAS_NUI
+    GtkWidget *card = nui::gtk3::make_card(heading.c_str());
+#else
+    GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    GtkWidget *h = gtk_label_new(heading.c_str());
+    gtk_widget_set_halign(h, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(card), h, FALSE, FALSE, 0);
+#endif
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    std::string detail = app.description;
+    if (app.linux_bins > 0U || app.win_bins > 0U) {
+      detail += "  [linux=" + std::to_string(app.linux_bins) +
+                ", win=" + std::to_string(app.win_bins) + "]";
+    }
+    GtkWidget *desc = gtk_label_new(detail.c_str());
+    gtk_label_set_line_wrap(GTK_LABEL(desc), TRUE);
+    gtk_widget_set_halign(desc, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(row), desc, TRUE, TRUE, 0);
+
+#ifdef NHUB_HAS_NUI
+    GtkWidget *btn = nui::gtk3::make_primary_button("Releases");
+#else
+    GtkWidget *btn = gtk_button_new_with_label("Releases");
+#endif
+    g_signal_connect(btn, "clicked", G_CALLBACK(on_open_releases),
+                     const_cast<char *>(app.releases_url.c_str()));
+    gtk_box_pack_end(GTK_BOX(row), btn, FALSE, FALSE, 0);
+
+    gtk_box_pack_start(GTK_BOX(card), row, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(st->apps_box), card, FALSE, FALSE, 0);
+  }
+  gtk_widget_show_all(st->apps_box);
+}
+
+void on_reload_registry(GtkButton *, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  st->snap = load_hub_snapshot();
+  populate_apps(st);
+}
+
+}  // namespace
+
+int main(int argc, char **argv) {
+  gtk_init(&argc, &argv);
+#ifdef NHUB_HAS_NUI
+  nui::gtk3::apply_studio_theme("nhub");
+#endif
+
+  GtkHubState st;
+  st.snap = load_hub_snapshot(argc >= 2 ? argv[1] : "registry/apps.json");
+
+  st.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+  gtk_window_set_title(GTK_WINDOW(st.window), "nhub — N2FlowJS Hub v" NHUB_VERSION_STR);
+  gtk_window_set_default_size(GTK_WINDOW(st.window), 780, 480);
+  g_signal_connect(st.window, "destroy", G_CALLBACK(gtk_main_quit), nullptr);
+
+  GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_container_add(GTK_CONTAINER(st.window), root);
+
+#ifdef NHUB_HAS_NUI
+  gtk_box_pack_start(GTK_BOX(root), nui::gtk3::make_stripe(), FALSE, FALSE, 0);
+#endif
+
+  GtkWidget *right_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+#ifdef NHUB_HAS_NUI
+  gtk_box_pack_start(GTK_BOX(right_box), nui::gtk3::make_badge("READY", true), FALSE, FALSE, 0);
+#endif
+  GtkWidget *reload_btn = gtk_button_new_with_label("Reload");
+  g_signal_connect(reload_btn, "clicked", G_CALLBACK(on_reload_registry), &st);
+  gtk_box_pack_start(GTK_BOX(right_box), reload_btn, FALSE, FALSE, 0);
+
+  st.theme_btn = gtk_button_new_with_label("Dark");
+  g_signal_connect(st.theme_btn, "clicked", G_CALLBACK(on_toggle_theme), &st);
+  gtk_box_pack_start(GTK_BOX(right_box), st.theme_btn, FALSE, FALSE, 0);
+
+#ifdef NHUB_HAS_NUI
+  gtk_box_pack_start(
+      GTK_BOX(root),
+      nui::gtk3::make_header("nhub — N2FlowJS Hub", "Central Updater, SHA-256 Verifier & Launcher", right_box),
+      FALSE, FALSE, 0);
+#else
+  gtk_box_pack_start(GTK_BOX(root), right_box, FALSE, FALSE, 8);
+#endif
+
+  GtkWidget *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+  gtk_container_set_border_width(GTK_CONTAINER(body), 16);
+  gtk_box_pack_start(GTK_BOX(root), body, TRUE, TRUE, 0);
+
+  GtkWidget *kpi_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+  gtk_box_set_homogeneous(GTK_BOX(kpi_row), TRUE);
+#ifdef NHUB_HAS_NUI
+  gtk_box_pack_start(GTK_BOX(kpi_row), nui::gtk3::make_kpi_card("Managed Apps", "0", &st.kpi_count), TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(kpi_row), nui::gtk3::make_kpi_card("Registry Source", "-", &st.kpi_source), TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(kpi_row), nui::gtk3::make_kpi_card("SHA-256 Engine", "FIPS 180-4"), TRUE, TRUE, 0);
+#else
+  st.kpi_count = gtk_label_new("0");
+  st.kpi_source = gtk_label_new("-");
+  gtk_box_pack_start(GTK_BOX(kpi_row), st.kpi_count, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(kpi_row), st.kpi_source, TRUE, TRUE, 0);
+#endif
+  gtk_box_pack_start(GTK_BOX(body), kpi_row, FALSE, FALSE, 0);
+
+  st.apps_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+  gtk_box_pack_start(GTK_BOX(body), st.apps_box, TRUE, TRUE, 0);
+
+  populate_apps(&st);
+  gtk_widget_show_all(st.window);
+  gtk_main();
+  return 0;
+}
+
+#endif
