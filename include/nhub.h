@@ -3,12 +3,14 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 #define NHUB_VERSION_STR "0.1.0"
+#define NHUB_SHA256_HEX_LEN 64U
 
 typedef struct nhub_app_entry {
   const char *id;
@@ -26,6 +28,33 @@ bool nhub_is_update_available(const char *current, const char *latest);
 
 /* Built-in registry of managed N2FlowJS applications. */
 const nhub_app_entry_t *nhub_builtin_apps(size_t *out_count);
+
+/* Look up a managed application by ID (returns NULL if not found). */
+const nhub_app_entry_t *nhub_find_app(const char *id);
+
+/* Pure C11 SHA-256 hashing & checksum verification (FIPS 180-4). */
+void nhub_sha256_bytes(const void *data, size_t len, uint8_t out_digest[32]);
+void nhub_sha256_hex(const uint8_t digest[32], char out_hex[65]);
+bool nhub_sha256_file(const char *path, char out_hex[65]);
+bool nhub_parse_sha256sums_line(const char *line, char out_hex[65], char *out_name, size_t name_cap);
+bool nhub_lookup_sha256sums(const char *sums_text, const char *asset_name, char out_hex[65]);
+bool nhub_verify_file_sha256(const char *file_path, const char *expected_hex);
+
+/* GitHub Release input & URL safety validators. */
+bool nhub_valid_repo(const char *repo);
+bool nhub_valid_asset_name(const char *name);
+bool nhub_valid_tag(const char *tag);
+bool nhub_valid_github_url(const char *url);
+bool nhub_build_release_urls(
+    const char *repo,
+    const char *tag,
+    const char *asset_name,
+    char *out_release_url,
+    size_t release_cap,
+    char *out_download_url,
+    size_t download_cap,
+    char *out_checksums_url,
+    size_t checksums_cap);
 
 #ifdef __cplusplus
 }

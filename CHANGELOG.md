@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- **Pure C11 SHA-256 & Checksum Verification (`include/nhub.h`, `src/sha256.c`)**: Added zero-dependency FIPS 180-4 SHA-256 (`nhub_sha256_bytes`, `nhub_sha256_hex`, `nhub_sha256_file`), `SHA256SUMS.txt` line parsing/lookup (`nhub_parse_sha256sums_line`, `nhub_lookup_sha256sums`), and constant-time-style case-insensitive file verification (`nhub_verify_file_sha256`).
+- **GitHub Release URL & Registry Validation (`src/release.c`, `src/semver.c`)**: Added `nhub_find_app()`, `nhub_valid_repo()`, `nhub_valid_tag()`, `nhub_valid_asset_name()`, `nhub_valid_github_url()`, and `nhub_build_release_urls()`.
+- **CLI Commands & Tests (`apps/nhub_cli.c`, `tests/test_nhub.c`, `tests/test_nhub_cli.cmake`)**: Added `info`, `sha256`, `verify`, `release-urls`, and `--version`/`--help` commands to `nhub-cli`, enabled `-Wshadow -Wconversion -Werror`, and added NIST SHA-256 test vectors + CLI CTest smoke tests (`nhub_suite`, `nhub_cli_smoke`).
+
+## [0.1.0] - 2026-12-27
+
+### Added
+- Initial `nhub` C11 scaffold (`nhub_cmp_semver`, `nhub_is_update_available`, `nhub_builtin_apps`, `nhub-cli`, and `registry/apps.json`).

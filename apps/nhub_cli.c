@@ -1,9 +1,87 @@
 #include "nhub.h"
 
+#include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+static void print_usage(void) {
+  printf("nhub-cli v%s — N2FlowJS Central Hub & Updater\n", NHUB_VERSION_STR);
+  printf("Usage:\n");
+  printf("  nhub-cli list                              List managed N2FlowJS apps\n");
+  printf("  nhub-cli info <app-id>                     Show details for a managed app\n");
+  printf("  nhub-cli cmp <a> <b>                       Compare two semver strings\n");
+  printf("  nhub-cli sha256 <file>                     Compute SHA-256 digest of a file\n");
+  printf("  nhub-cli verify <file> <hex|SHA256SUMS>    Verify file against hex or SHA256SUMS.txt\n");
+  printf("  nhub-cli release-urls <app|repo> <tag> <asset>\n");
+  printf("                                             Build validated GitHub Release URLs\n");
+  printf("  nhub-cli --version                         Print version\n");
+}
+
+static bool is_hex64(const char *s) {
+  if (!s || strlen(s) != NHUB_SHA256_HEX_LEN) {
+    return false;
+  }
+  for (size_t i = 0U; i < NHUB_SHA256_HEX_LEN; i++) {
+    if (!isxdigit((unsigned char)s[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static const char *path_basename(const char *path) {
+  if (!path) {
+    return "";
+  }
+  const char *slash = strrchr(path, '/');
+  const char *bslash = strrchr(path, '\\');
+  const char *sep = slash;
+  if (bslash && (!sep || bslash > sep)) {
+    sep = bslash;
+  }
+  return sep ? (sep + 1) : path;
+}
+
+static char *read_small_text_file(const char *path) {
+  FILE *fp = fopen(path, "rb");
+  if (!fp) {
+    return NULL;
+  }
+  if (fseek(fp, 0, SEEK_END) != 0) {
+    fclose(fp);
+    return NULL;
+  }
+  long sz = ftell(fp);
+  if (sz < 0 || sz > 1048576L || fseek(fp, 0, SEEK_SET) != 0) {
+    fclose(fp);
+    return NULL;
+  }
+  char *buf = malloc((size_t)sz + 1U);
+  if (!buf) {
+    fclose(fp);
+    return NULL;
+  }
+  size_t nr = (sz > 0L) ? fread(buf, 1U, (size_t)sz, fp) : 0U;
+  fclose(fp);
+  if (nr != (size_t)sz) {
+    free(buf);
+    return NULL;
+  }
+  buf[nr] = '\0';
+  return buf;
+}
+
 int main(int argc, char **argv) {
+  if (argc >= 2 && (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0 ||
+                    strcmp(argv[1], "version") == 0)) {
+    printf("nhub-cli %s\n", NHUB_VERSION_STR);
+    return 0;
+  }
+  if (argc >= 2 && (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)) {
+    print_usage();
+    return 0;
+  }
   if (argc >= 2 && strcmp(argv[1], "list") == 0) {
     size_t n = 0U;
     const nhub_app_entry_t *apps = nhub_builtin_apps(&n);
@@ -13,14 +91,74 @@ int main(int argc, char **argv) {
     }
     return 0;
   }
+  if (argc == 3 && strcmp(argv[1], "info") == 0) {
+    const nhub_app_entry_t *app = nhub_find_app(argv[2]);
+    if (!app) {
+      fprintf(stderr, "Unknown app: %s\n", argv[2]);
+      return 1;
+    }
+    printf("id=%s\nrepo=%s\ndefault_port=%u\nsummary=%s\n",
+           app->id, app->repo, (unsigned int)app->default_port, app->summary);
+    return 0;
+  }
   if (argc == 4 && strcmp(argv[1], "cmp") == 0) {
     int c = nhub_cmp_semver(argv[2], argv[3]);
     printf("%d\n", c);
     return 0;
   }
-  printf("nhub-cli v%s — N2FlowJS Central Hub & Updater\n", NHUB_VERSION_STR);
-  printf("Usage:\n");
-  printf("  nhub-cli list               List managed N2FlowJS apps\n");
-  printf("  nhub-cli cmp <a> <b>        Compare two semver strings\n");
-  return 0;
+  if (argc == 3 && strcmp(argv[1], "sha256") == 0) {
+    char hex[65];
+    if (!nhub_sha256_file(argv[2], hex)) {
+      fprintf(stderr, "Failed to hash file: %s\n", argv[2]);
+      return 1;
+    }
+    printf("%s  %s\n", hex, argv[2]);
+    return 0;
+  }
+  if (argc == 4 && strcmp(argv[1], "verify") == 0) {
+    const char *file_path = argv[2];
+    const char *target = argv[3];
+    char expected[65];
+    if (is_hex64(target)) {
+      memcpy(expected, target, 65U);
+    } else {
+      char *sums = read_small_text_file(target);
+      if (!sums) {
+        fprintf(stderr, "Failed to read checksums file: %s\n", target);
+        return 1;
+      }
+      const char *base = path_basename(file_path);
+      bool found = nhub_lookup_sha256sums(sums, base, expected);
+      free(sums);
+      if (!found) {
+        fprintf(stderr, "Asset '%s' not found in %s\n", base, target);
+        return 1;
+      }
+    }
+    if (!nhub_verify_file_sha256(file_path, expected)) {
+      fprintf(stderr, "SHA-256 verification failed for %s\n", file_path);
+      return 1;
+    }
+    char actual[65];
+    (void)nhub_sha256_file(file_path, actual);
+    printf("OK: %s (%s)\n", file_path, actual);
+    return 0;
+  }
+  if (argc == 5 && strcmp(argv[1], "release-urls") == 0) {
+    const char *repo = argv[2];
+    const nhub_app_entry_t *app = nhub_find_app(argv[2]);
+    if (app) {
+      repo = app->repo;
+    }
+    char rel[512], dl[512], sums[512];
+    if (!nhub_build_release_urls(repo, argv[3], argv[4], rel, sizeof(rel), dl, sizeof(dl), sums, sizeof(sums))) {
+      fprintf(stderr, "Invalid release parameters\n");
+      return 1;
+    }
+    printf("release=%s\ndownload=%s\nchecksums=%s\n", rel, dl, sums);
+    return 0;
+  }
+
+  print_usage();
+  return (argc > 1) ? 1 : 0;
 }

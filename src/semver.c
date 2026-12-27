@@ -2,6 +2,7 @@
 
 #include <ctype.h>
 #include <stdlib.h>
+#include <string.h>
 
 static void parse_semver_triplet(const char *s, long out[3]) {
   out[0] = out[1] = out[2] = 0L;
@@ -55,4 +56,17 @@ const nhub_app_entry_t *nhub_builtin_apps(size_t *out_count) {
     *out_count = sizeof(k_apps) / sizeof(k_apps[0]);
   }
   return k_apps;
+}
+
+const nhub_app_entry_t *nhub_find_app(const char *id) {
+  if (!id || id[0] == '\0') {
+    return NULL;
+  }
+  size_t count = sizeof(k_apps) / sizeof(k_apps[0]);
+  for (size_t i = 0U; i < count; i++) {
+    if (strcmp(k_apps[i].id, id) == 0) {
+      return &k_apps[i];
+    }
+  }
+  return NULL;
 }
