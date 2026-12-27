@@ -52,8 +52,8 @@ static int test_sha256_vectors_and_files(void) {
   nhub_sha256_hex(digest, hex);
   CHECK(strcmp(hex, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1") == 0);
 
-  /* File hashing & verification */
-  const char *tmp_path = "/tmp/nhub_test_payload.bin";
+  /* File hashing & verification (cross-platform path in CWD) */
+  const char *tmp_path = "nhub_test_payload.bin";
   FILE *fp = fopen(tmp_path, "wb");
   CHECK(fp != NULL);
   CHECK(fwrite(msg2, 1U, strlen(msg2), fp) == strlen(msg2));
@@ -65,7 +65,7 @@ static int test_sha256_vectors_and_files(void) {
   CHECK(nhub_verify_file_sha256(tmp_path, "248D6A61D20638B8E5C026930C3E6039A33CE45964FF2167F6ECEDD419DB06C1"));
   CHECK(!nhub_verify_file_sha256(tmp_path, "0000000000000000000000000000000000000000000000000000000000000000"));
   CHECK(!nhub_verify_file_sha256(tmp_path, "short"));
-  CHECK(!nhub_verify_file_sha256("/tmp/does_not_exist_nhub_xyz.bin", hex));
+  CHECK(!nhub_verify_file_sha256("does_not_exist_nhub_xyz.bin", hex));
   remove(tmp_path);
 
   /* SHA256SUMS.txt parsing & lookup */
