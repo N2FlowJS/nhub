@@ -354,6 +354,46 @@ void on_reload_registry(GtkButton *, gpointer data) {
   populate_apps(st);
 }
 
+std::string json_escape(const std::string &s) {
+  std::string out;
+  out.reserve(s.size() + 8U);
+  for (unsigned char ch : s) {
+    switch (ch) {
+      case '"':
+        out += "\\\"";
+        break;
+      case '\\':
+        out += "\\\\";
+        break;
+      case '\b':
+        out += "\\b";
+        break;
+      case '\f':
+        out += "\\f";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\r':
+        out += "\\r";
+        break;
+      case '\t':
+        out += "\\t";
+        break;
+      default:
+        if (ch < 0x20U) {
+          char esc[8];
+          std::snprintf(esc, sizeof(esc), "\\u%04x", static_cast<unsigned int>(ch));
+          out += esc;
+        } else {
+          out += static_cast<char>(ch);
+        }
+        break;
+    }
+  }
+  return out;
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -402,22 +442,26 @@ int main(int argc, char **argv) {
 
   if (dump_status) {
     HubSnapshot snap = load_hub_snapshot(registry_path.c_str(), bin_dir.c_str());
+    std::string esc_org = json_escape(snap.organization);
+    std::string esc_src = json_escape(snap.source);
     std::printf(
         "{\"organization\":\"%s\",\"source\":\"%s\",\"app_count\":%zu,"
         "\"total_installed\":%zu,\"total_bins\":%zu,\"apps\":[",
-        snap.organization.c_str(),
-        snap.source.c_str(),
+        esc_org.c_str(),
+        esc_src.c_str(),
         snap.apps.size(),
         snap.total_installed,
         snap.total_bins);
     for (size_t i = 0U; i < snap.apps.size(); i++) {
       const auto &a = snap.apps[i];
+      std::string esc_id = json_escape(a.id);
+      std::string esc_repo = json_escape(a.repo);
       std::printf(
           "%s{\"id\":\"%s\",\"repo\":\"%s\",\"port\":%u,"
           "\"installed_bins\":%zu,\"target_bins\":%zu}",
           i == 0U ? "" : ",",
-          a.id.c_str(),
-          a.repo.c_str(),
+          esc_id.c_str(),
+          esc_repo.c_str(),
           static_cast<unsigned>(a.port),
           a.installed_bins,
           a.target_bins);

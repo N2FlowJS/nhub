@@ -101,3 +101,23 @@ execute_process(COMMAND "${PROG}" --unknown-flag RESULT_VARIABLE RC_UNK ERROR_VA
 if(RC_UNK EQUAL 0 OR NOT ERR_UNK MATCHES "Unknown option")
   message(FATAL_ERROR "Expected unknown option failure: ${RC_UNK} ${ERR_UNK}")
 endif()
+
+# Verify --dump-status escapes organization & path strings as valid JSON
+set(ESC_REG_FILE "${CMAKE_CURRENT_BINARY_DIR}/nhub \"quoted\"_apps.json")
+file(WRITE "${ESC_REG_FILE}" "{\"organization\":\"N2Flow \\\"Org\\\"\\\\Dev\",\"apps\":[{\"id\":\"demo\",\"repo\":\"N2FlowJS/demo\",\"default_port\":8080}]}")
+execute_process(
+  COMMAND "${PROG}" --registry "${ESC_REG_FILE}" --dump-status
+  RESULT_VARIABLE RC_ESC
+  OUTPUT_VARIABLE OUT_ESC
+  ERROR_VARIABLE ERR_ESC
+)
+file(REMOVE "${ESC_REG_FILE}")
+if(NOT RC_ESC EQUAL 0)
+  message(FATAL_ERROR "nhub-studio escaped JSON test failed (${RC_ESC}): ${ERR_ESC}")
+endif()
+if(NOT OUT_ESC MATCHES "\"organization\":\"N2Flow \\\\\"Org\\\\\"\\\\\\\\Dev\"")
+  message(FATAL_ERROR "Expected escaped organization in --dump-status output: ${OUT_ESC}")
+endif()
+if(NOT OUT_ESC MATCHES "\\\\\"quoted\\\\\"_apps\\.json")
+  message(FATAL_ERROR "Expected escaped registry path in --dump-status output: ${OUT_ESC}")
+endif()

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **JSON String Escaping in `nhub-studio --dump-status` (`apps/nhub_studio.cpp`, `tests/test_nhub_studio.cmake`)**: Added `json_escape()` for `organization`, `source` file paths, `id`, and `repo` emitted by `--dump-status` so quotes, backslashes, and control characters produce valid JSON on both POSIX and Windows paths.
 - **Reject Single-Dot Asset Name (`src/release.c`, `tests/test_nhub.c`)**: Guard `nhub_valid_asset_name()` against `"."` (as well as `".."`, slashes, and backslashes) and expand `nhub_registry_parse()` rejection tests (missing/empty `organization`, invalid app `id`, port `65536`, backslash Windows binary, `"."` asset, trailing JSON tokens, and `NULL` output).
 - **Host Path Separator in `nhub_count_installed_bins()` (`src/registry.c`, `tests/test_nhub.c`)**: Use host OS path separator (`\` on `_WIN32`, `/` on POSIX, avoiding duplicate trailing separators) instead of switching on `is_windows`, so probing `windows_bins` works cleanly on POSIX/WSL too.
 
