@@ -78,6 +78,12 @@ if(rc EQUAL 0)
   message(FATAL_ERROR "nhub-cli verify should fail on mismatched hash")
 endif()
 
+file(WRITE "${sums_file}" "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  different_file.txt\n")
+execute_process(COMMAND "${PROG}" verify "${sample_file}" "${sums_file}" RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli verify should fail when asset name is missing from SHA256SUMS.txt")
+endif()
+
 if(DEFINED SRC_DIR)
   execute_process(COMMAND "${PROG}" registry "${SRC_DIR}/registry/apps.json" RESULT_VARIABLE rc OUTPUT_VARIABLE out)
   if(NOT rc EQUAL 0 OR NOT out MATCHES "organization=N2FlowJS" OR NOT out MATCHES "linux=5  windows=5")
