@@ -116,10 +116,69 @@ static int test_release_validators(void) {
   return 0;
 }
 
+static int test_registry_loader_and_validation(void) {
+#ifndef NHUB_SOURCE_DIR
+#define NHUB_SOURCE_DIR "."
+#endif
+  char reg_path[512];
+  snprintf(reg_path, sizeof(reg_path), "%s/registry/apps.json", NHUB_SOURCE_DIR);
+  nhub_registry_t reg;
+  CHECK(nhub_registry_load_file(reg_path, &reg));
+  CHECK(strcmp(reg.organization, "N2FlowJS") == 0);
+  CHECK(reg.app_count == 2U);
+
+  const nhub_registry_app_t *nbase = nhub_registry_find(&reg, "nbase");
+  CHECK(nbase != NULL);
+  CHECK(strcmp(nbase->repo, "N2FlowJS/nbase") == 0);
+  CHECK(nbase->default_port == 1307U);
+  CHECK(nbase->linux_bin_count == 5U);
+  CHECK(nbase->windows_bin_count == 5U);
+  CHECK(strcmp(nbase->linux_bins[0], "nbased") == 0);
+  CHECK(strcmp(nbase->windows_bins[0], "nbased.exe") == 0);
+
+  const nhub_registry_app_t *nflow = nhub_registry_find(&reg, "nflow");
+  CHECK(nflow != NULL);
+  CHECK(nflow->default_port == 8787U);
+  CHECK(nflow->linux_bin_count == 4U);
+  CHECK(nflow->windows_bin_count == 4U);
+  CHECK(nhub_registry_find(&reg, "missing") == NULL);
+  nhub_registry_free(&reg);
+
+  /* Custom valid JSON with escaped description and unknown extra fields */
+  const char *ok_json =
+      "{\"organization\":\"N2FlowJS\",\"schema\":1,\"apps\":[{"
+      "\"id\":\"nhub\",\"description\":\"Hub \\\"updater\\\"\\nline\",\"repo\":\"N2FlowJS/nhub\","
+      "\"default_port\":9000,\"binaries\":{\"linux\":[\"nhub-cli\"],\"windows\":[\"nhub-cli.exe\"],\"macos\":[\"nhub-cli\"]}}]}";
+  CHECK(nhub_registry_parse(ok_json, &reg));
+  CHECK(reg.app_count == 1U);
+  const nhub_registry_app_t *nhub_app = nhub_registry_find(&reg, "nhub");
+  CHECK(nhub_app != NULL);
+  CHECK(strcmp(nhub_app->name, "nhub") == 0);
+  CHECK(nhub_app->default_port == 9000U);
+  nhub_registry_free(&reg);
+
+  /* Reject invalid registries cleanly (no leaks) */
+  CHECK(!nhub_registry_parse("", &reg));
+  CHECK(!nhub_registry_parse("{\"organization\":\"N2FlowJS\",\"apps\":[]}", &reg));
+  CHECK(!nhub_registry_parse(
+      "{\"organization\":\"N2FlowJS\",\"apps\":[{\"id\":\"a\",\"repo\":\"../bad\",\"default_port\":80}]}", &reg));
+  CHECK(!nhub_registry_parse(
+      "{\"organization\":\"N2FlowJS\",\"apps\":[{\"id\":\"a\",\"repo\":\"N2FlowJS/a\",\"default_port\":0}]}", &reg));
+  CHECK(!nhub_registry_parse(
+      "{\"organization\":\"N2FlowJS\",\"apps\":[{\"id\":\"a\",\"repo\":\"N2FlowJS/a\",\"default_port\":80,\"binaries\":{\"linux\":[\"../evil\"]}}]}", &reg));
+  CHECK(!nhub_registry_parse(
+      "{\"organization\":\"N2FlowJS\",\"apps\":["
+      "{\"id\":\"dup\",\"repo\":\"N2FlowJS/a\",\"default_port\":80},"
+      "{\"id\":\"dup\",\"repo\":\"N2FlowJS/b\",\"default_port\":81}]}", &reg));
+  CHECK(!nhub_registry_load_file("nonexistent_registry_xyz.json", &reg));
+  return 0;
+}
+
 int main(void) {
   if (test_semver_and_registry() != 0) return 1;
   if (test_sha256_vectors_and_files() != 0) return 1;
   if (test_release_validators() != 0) return 1;
+  if (test_registry_loader_and_validation() != 0) return 1;
   printf("nhub tests passed (semver, registry, sha256, checksums, release-urls verified)\n");
   return 0;
 }

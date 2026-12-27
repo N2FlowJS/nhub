@@ -48,4 +48,16 @@ if(rc EQUAL 0)
   message(FATAL_ERROR "nhub-cli verify should fail on mismatched hash")
 endif()
 
+if(DEFINED SRC_DIR)
+  execute_process(COMMAND "${PROG}" registry "${SRC_DIR}/registry/apps.json" RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+  if(NOT rc EQUAL 0 OR NOT out MATCHES "organization=N2FlowJS" OR NOT out MATCHES "linux=5  windows=5")
+    message(FATAL_ERROR "nhub-cli registry failed: ${rc} ${out}")
+  endif()
+endif()
+
+execute_process(COMMAND "${PROG}" registry "missing_registry_xyz.json" RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli registry should fail on missing file")
+endif()
+
 file(REMOVE "${sample_file}" "${sums_file}")

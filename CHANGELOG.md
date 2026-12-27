@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Pure C11 JSON App Registry Loader & Validator (`include/nhub.h`, `src/registry.c`, `apps/nhub_cli.c`, `tests/test_nhub.c`, `tests/test_nhub_cli.cmake`)**: Added `nhub_registry_parse()`, `nhub_registry_load_file()`, `nhub_registry_find()`, and `nhub_registry_free()` to parse and validate `registry/apps.json` (organization, unique app IDs, `nhub_valid_repo`, ports `1..65535`, safe per-OS binary names via `nhub_valid_asset_name`), exposed `nhub-cli registry [apps.json]`, and verified valid and malformed/path-traversal inputs with unit and CLI tests.
 - **GitHub Actions CI (`.github/workflows/ci.yml`)**: Added CI workflow covering `linux-release`, `linux-asan` (ASan + UBSan), and `windows-msvc` Release builds with CTest execution and concurrency cancel-in-progress.
 - **Pure C11 SHA-256 & Checksum Verification (`include/nhub.h`, `src/sha256.c`)**: Added zero-dependency FIPS 180-4 SHA-256 (`nhub_sha256_bytes`, `nhub_sha256_hex`, `nhub_sha256_file`), `SHA256SUMS.txt` line parsing/lookup (`nhub_parse_sha256sums_line`, `nhub_lookup_sha256sums`), and constant-time-style case-insensitive file verification (`nhub_verify_file_sha256`).
 - **GitHub Release URL & Registry Validation (`src/release.c`, `src/semver.c`)**: Added `nhub_find_app()`, `nhub_valid_repo()`, `nhub_valid_tag()`, `nhub_valid_asset_name()`, `nhub_valid_github_url()`, and `nhub_build_release_urls()`.

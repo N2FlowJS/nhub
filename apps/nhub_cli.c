@@ -10,6 +10,7 @@ static void print_usage(void) {
   printf("Usage:\n");
   printf("  nhub-cli list                              List managed N2FlowJS apps\n");
   printf("  nhub-cli info <app-id>                     Show details for a managed app\n");
+  printf("  nhub-cli registry [apps.json]              Load & validate JSON app registry\n");
   printf("  nhub-cli cmp <a> <b>                       Compare two semver strings\n");
   printf("  nhub-cli sha256 <file>                     Compute SHA-256 digest of a file\n");
   printf("  nhub-cli verify <file> <hex|SHA256SUMS>    Verify file against hex or SHA256SUMS.txt\n");
@@ -156,6 +157,27 @@ int main(int argc, char **argv) {
       return 1;
     }
     printf("release=%s\ndownload=%s\nchecksums=%s\n", rel, dl, sums);
+    return 0;
+  }
+  if (argc >= 2 && argc <= 3 && strcmp(argv[1], "registry") == 0) {
+    const char *path = (argc == 3) ? argv[2] : "registry/apps.json";
+    nhub_registry_t reg;
+    if (!nhub_registry_load_file(path, &reg)) {
+      fprintf(stderr, "Failed to load or validate registry: %s\n", path);
+      return 1;
+    }
+    printf("organization=%s\napps=%zu\n", reg.organization, reg.app_count);
+    for (size_t i = 0U; i < reg.app_count; i++) {
+      const nhub_registry_app_t *a = &reg.apps[i];
+      printf("%-8s  %-16s  :%-5u  linux=%zu  windows=%zu  %s\n",
+             a->id,
+             a->repo,
+             (unsigned int)a->default_port,
+             a->linux_bin_count,
+             a->windows_bin_count,
+             a->description);
+    }
+    nhub_registry_free(&reg);
     return 0;
   }
 

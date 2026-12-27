@@ -11,6 +11,8 @@ extern "C" {
 
 #define NHUB_VERSION_STR "0.1.0"
 #define NHUB_SHA256_HEX_LEN 64U
+#define NHUB_MAX_REGISTRY_APPS 32U
+#define NHUB_MAX_BINARIES 16U
 
 typedef struct nhub_app_entry {
   const char *id;
@@ -18,6 +20,24 @@ typedef struct nhub_app_entry {
   unsigned short default_port;
   const char *summary;
 } nhub_app_entry_t;
+
+typedef struct nhub_registry_app {
+  char id[64];
+  char name[64];
+  char description[256];
+  char repo[129];
+  unsigned short default_port;
+  char linux_bins[NHUB_MAX_BINARIES][64];
+  size_t linux_bin_count;
+  char windows_bins[NHUB_MAX_BINARIES][64];
+  size_t windows_bin_count;
+} nhub_registry_app_t;
+
+typedef struct nhub_registry {
+  char organization[64];
+  nhub_registry_app_t *apps;
+  size_t app_count;
+} nhub_registry_t;
 
 /* Compare two semver strings (leading 'v'/'V' allowed).
  * Returns <0 if a<b, 0 if a==b, >0 if a>b. */
@@ -55,6 +75,12 @@ bool nhub_build_release_urls(
     size_t download_cap,
     char *out_checksums_url,
     size_t checksums_cap);
+
+/* JSON App Registry loader & validator (registry/apps.json). */
+bool nhub_registry_parse(const char *json_text, nhub_registry_t *out_reg);
+bool nhub_registry_load_file(const char *path, nhub_registry_t *out_reg);
+const nhub_registry_app_t *nhub_registry_find(const nhub_registry_t *reg, const char *id);
+void nhub_registry_free(nhub_registry_t *reg);
 
 #ifdef __cplusplus
 }
