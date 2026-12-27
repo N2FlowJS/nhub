@@ -96,6 +96,25 @@ if(rc EQUAL 0)
   message(FATAL_ERROR "nhub-cli verify should fail when asset name is missing from SHA256SUMS.txt")
 endif()
 
+# Verify trailing whitespace succeeds, while empty / comment-only SHA256SUMS.txt fails cleanly
+file(WRITE "${sums_file}" "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  nhub_smoke_sample.txt   \t\r\n")
+execute_process(COMMAND "${PROG}" verify "${sample_file}" "${sums_file}" RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "OK:")
+  message(FATAL_ERROR "nhub-cli verify trailing whitespace failed: ${rc} ${out}")
+endif()
+
+file(WRITE "${sums_file}" "")
+execute_process(COMMAND "${PROG}" verify "${sample_file}" "${sums_file}" RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli verify should fail on empty SHA256SUMS.txt")
+endif()
+
+file(WRITE "${sums_file}" "# checksums comment only\n\n")
+execute_process(COMMAND "${PROG}" verify "${sample_file}" "${sums_file}" RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli verify should fail on comment-only SHA256SUMS.txt")
+endif()
+
 if(DEFINED SRC_DIR)
   execute_process(COMMAND "${PROG}" registry "${SRC_DIR}/registry/apps.json" RESULT_VARIABLE rc OUTPUT_VARIABLE out)
   if(NOT rc EQUAL 0 OR NOT out MATCHES "organization=N2FlowJS" OR NOT out MATCHES "linux=5  windows=5")
@@ -118,9 +137,16 @@ endif()
 
 file(WRITE "${bad_reg_file}" "{\"organization\":\"N2FlowJS\",\"apps\":[{\"id\":\"x\",\"repo\":\"../evil\",\"default_port\":8080}]}")
 execute_process(COMMAND "${PROG}" registry "${bad_reg_file}" RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  file(REMOVE "${bad_reg_file}")
+  message(FATAL_ERROR "nhub-cli registry should fail on traversal repo")
+endif()
+
+file(WRITE "${bad_reg_file}" "")
+execute_process(COMMAND "${PROG}" registry "${bad_reg_file}" RESULT_VARIABLE rc)
 file(REMOVE "${bad_reg_file}")
 if(rc EQUAL 0)
-  message(FATAL_ERROR "nhub-cli registry should fail on traversal repo")
+  message(FATAL_ERROR "nhub-cli registry should fail on empty file")
 endif()
 
 execute_process(COMMAND "${PROG}" check nbase 1.35.51 --latest v1.35.52 RESULT_VARIABLE rc OUTPUT_VARIABLE out)

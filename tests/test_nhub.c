@@ -105,9 +105,13 @@ static int test_sha256_vectors_and_files(void) {
       "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  toolongname.txt",
       found_hex, tiny_name, sizeof(tiny_name)));
   CHECK(nhub_parse_sha256sums_line(
-      "  248D6A61D20638B8E5C026930C3E6039A33CE45964FF2167F6ECEDD419DB06C1  *./app.zip\r\n",
+      "  248D6A61D20638B8E5C026930C3E6039A33CE45964FF2167F6ECEDD419DB06C1  *./app.zip \t\r\n",
       found_hex, parsed_name, sizeof(parsed_name)));
   CHECK(strcmp(parsed_name, "app.zip") == 0);
+  CHECK(!nhub_lookup_sha256sums("", "app.zip", found_hex));
+  CHECK(!nhub_lookup_sha256sums("# comment only\n   \r\n", "app.zip", found_hex));
+  CHECK(!nhub_lookup_sha256sums(sums, "", found_hex));
+  CHECK(!nhub_lookup_sha256sums(NULL, "app.zip", found_hex));
   CHECK(!nhub_sha256_file(NULL, file_hex));
   CHECK(!nhub_sha256_file("", file_hex));
   CHECK(!nhub_sha256_file("does_not_exist_nhub_xyz.bin", file_hex));
