@@ -363,13 +363,40 @@ int main(int argc, char **argv) {
   bool got_positional_registry = false;
 
   for (int i = 1; i < argc; i++) {
-    if (std::strcmp(argv[i], "--dump-status") == 0) {
+    const char *arg = argv[i];
+    if (std::strcmp(arg, "--help") == 0 || std::strcmp(arg, "-h") == 0) {
+      std::printf(
+          "nhub-studio v%s\n"
+          "Usage: %s [apps.json | --registry <apps.json>] [--bin-dir <dir>] [--dump-status]\n",
+          NHUB_VERSION_STR, argv[0]);
+      return 0;
+    } else if (std::strcmp(arg, "--version") == 0 || std::strcmp(arg, "-v") == 0) {
+      std::printf("nhub-studio %s\n", NHUB_VERSION_STR);
+      return 0;
+    } else if (std::strcmp(arg, "--dump-status") == 0) {
       dump_status = true;
-    } else if (std::strcmp(argv[i], "--bin-dir") == 0 && i + 1 < argc) {
+    } else if (std::strcmp(arg, "--bin-dir") == 0) {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "Missing value for --bin-dir\n");
+        return 1;
+      }
       bin_dir = argv[++i];
-    } else if (!got_positional_registry) {
-      registry_path = argv[i];
+    } else if (std::strcmp(arg, "--registry") == 0) {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "Missing value for --registry\n");
+        return 1;
+      }
+      registry_path = argv[++i];
       got_positional_registry = true;
+    } else if (arg[0] == '-') {
+      std::fprintf(stderr, "Unknown option: %s\n", arg);
+      return 1;
+    } else if (!got_positional_registry) {
+      registry_path = arg;
+      got_positional_registry = true;
+    } else {
+      std::fprintf(stderr, "Unexpected argument: %s\n", arg);
+      return 1;
     }
   }
 

@@ -66,3 +66,38 @@ endif()
 if(NOT OUT_FALLBACK MATCHES "\"id\":\"nbase\"")
   message(FATAL_ERROR "Missing nbase entry in fallback: ${OUT_FALLBACK}")
 endif()
+
+# Named --registry flag + --version + strict missing-arg/unknown-flag rejection
+execute_process(
+  COMMAND "${PROG}" --registry "${SRC_DIR}/registry/apps.json" --dump-status
+  RESULT_VARIABLE RC_NAMED
+  OUTPUT_VARIABLE OUT_NAMED
+  ERROR_VARIABLE ERR_NAMED
+)
+if(NOT RC_NAMED EQUAL 0 OR NOT OUT_NAMED MATCHES "\"source\":\"[^\"]*apps\\.json\"")
+  message(FATAL_ERROR "nhub-studio --registry flag failed (${RC_NAMED}): ${OUT_NAMED} ${ERR_NAMED}")
+endif()
+
+execute_process(
+  COMMAND "${PROG}" --version
+  RESULT_VARIABLE RC_VER
+  OUTPUT_VARIABLE OUT_VER
+)
+if(NOT RC_VER EQUAL 0 OR NOT OUT_VER MATCHES "^nhub-studio ")
+  message(FATAL_ERROR "nhub-studio --version failed (${RC_VER}): ${OUT_VER}")
+endif()
+
+execute_process(COMMAND "${PROG}" --bin-dir RESULT_VARIABLE RC_MISS_BIN ERROR_VARIABLE ERR_MISS_BIN)
+if(RC_MISS_BIN EQUAL 0 OR NOT ERR_MISS_BIN MATCHES "Missing value for --bin-dir")
+  message(FATAL_ERROR "Expected --bin-dir missing value failure: ${RC_MISS_BIN} ${ERR_MISS_BIN}")
+endif()
+
+execute_process(COMMAND "${PROG}" --registry RESULT_VARIABLE RC_MISS_REG ERROR_VARIABLE ERR_MISS_REG)
+if(RC_MISS_REG EQUAL 0 OR NOT ERR_MISS_REG MATCHES "Missing value for --registry")
+  message(FATAL_ERROR "Expected --registry missing value failure: ${RC_MISS_REG} ${ERR_MISS_REG}")
+endif()
+
+execute_process(COMMAND "${PROG}" --unknown-flag RESULT_VARIABLE RC_UNK ERROR_VARIABLE ERR_UNK)
+if(RC_UNK EQUAL 0 OR NOT ERR_UNK MATCHES "Unknown option")
+  message(FATAL_ERROR "Expected unknown option failure: ${RC_UNK} ${ERR_UNK}")
+endif()
