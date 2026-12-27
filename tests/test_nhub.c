@@ -128,8 +128,10 @@ static int test_release_validators(void) {
   CHECK(!nhub_valid_tag("../tag"));
 
   CHECK(nhub_valid_asset_name("nflow-2.4.34-win64.zip"));
+  CHECK(!nhub_valid_asset_name("."));
   CHECK(!nhub_valid_asset_name("../nflow.zip"));
   CHECK(!nhub_valid_asset_name("dir/nflow.zip"));
+  CHECK(!nhub_valid_asset_name("sub\\nflow.exe"));
 
   CHECK(nhub_valid_github_url("https://github.com/N2FlowJS/nbase/releases/latest"));
   CHECK(nhub_valid_github_url("https://objects.githubusercontent.com/github-production-release-asset/foo"));
@@ -205,13 +207,26 @@ static int test_registry_loader_and_validation(void) {
 
   /* Reject invalid registries cleanly (no leaks) */
   CHECK(!nhub_registry_parse("", &reg));
+  CHECK(!nhub_registry_parse("{}", NULL));
   CHECK(!nhub_registry_parse("{\"organization\":\"N2FlowJS\",\"apps\":[]}", &reg));
+  CHECK(!nhub_registry_parse("{\"apps\":[{\"id\":\"a\",\"repo\":\"N2FlowJS/a\",\"default_port\":80}]}", &reg));
+  CHECK(!nhub_registry_parse("{\"organization\":\"\",\"apps\":[{\"id\":\"a\",\"repo\":\"N2FlowJS/a\",\"default_port\":80}]}", &reg));
+  CHECK(!nhub_registry_parse(
+      "{\"organization\":\"N2FlowJS\",\"apps\":[{\"id\":\"bad id\",\"repo\":\"N2FlowJS/a\",\"default_port\":80}]}", &reg));
   CHECK(!nhub_registry_parse(
       "{\"organization\":\"N2FlowJS\",\"apps\":[{\"id\":\"a\",\"repo\":\"../bad\",\"default_port\":80}]}", &reg));
   CHECK(!nhub_registry_parse(
       "{\"organization\":\"N2FlowJS\",\"apps\":[{\"id\":\"a\",\"repo\":\"N2FlowJS/a\",\"default_port\":0}]}", &reg));
   CHECK(!nhub_registry_parse(
+      "{\"organization\":\"N2FlowJS\",\"apps\":[{\"id\":\"a\",\"repo\":\"N2FlowJS/a\",\"default_port\":65536}]}", &reg));
+  CHECK(!nhub_registry_parse(
       "{\"organization\":\"N2FlowJS\",\"apps\":[{\"id\":\"a\",\"repo\":\"N2FlowJS/a\",\"default_port\":80,\"binaries\":{\"linux\":[\"../evil\"]}}]}", &reg));
+  CHECK(!nhub_registry_parse(
+      "{\"organization\":\"N2FlowJS\",\"apps\":[{\"id\":\"a\",\"repo\":\"N2FlowJS/a\",\"default_port\":80,\"binaries\":{\"linux\":[\".\"]}}]}", &reg));
+  CHECK(!nhub_registry_parse(
+      "{\"organization\":\"N2FlowJS\",\"apps\":[{\"id\":\"a\",\"repo\":\"N2FlowJS/a\",\"default_port\":80,\"binaries\":{\"windows\":[\"sub\\\\app.exe\"]}}]}", &reg));
+  CHECK(!nhub_registry_parse(
+      "{\"organization\":\"N2FlowJS\",\"apps\":[{\"id\":\"a\",\"repo\":\"N2FlowJS/a\",\"default_port\":80}]} extra", &reg));
   CHECK(!nhub_registry_parse(
       "{\"organization\":\"N2FlowJS\",\"apps\":["
       "{\"id\":\"dup\",\"repo\":\"N2FlowJS/a\",\"default_port\":80},"

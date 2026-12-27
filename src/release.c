@@ -32,7 +32,7 @@ bool nhub_valid_repo(const char *repo) {
 }
 
 bool nhub_valid_asset_name(const char *name) {
-  if (!name || name[0] == '\0') {
+  if (!name || name[0] == '\0' || strcmp(name, ".") == 0) {
     return false;
   }
   size_t len = strlen(name);
