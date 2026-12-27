@@ -35,6 +35,32 @@ if(NOT rc EQUAL 0 OR NOT out_stripped STREQUAL "0")
   message(FATAL_ERROR "nhub-cli cmp +build metadata failed: ${rc} '${out_stripped}'")
 endif()
 
+execute_process(COMMAND "${PROG}" cmp v01.02.03 1.2.3 RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+string(STRIP "${out}" out_stripped)
+if(NOT rc EQUAL 0 OR NOT out_stripped STREQUAL "0")
+  message(FATAL_ERROR "nhub-cli cmp leading-zero failed: ${rc} '${out_stripped}'")
+endif()
+
+execute_process(COMMAND "${PROG}" cmp 1.0.0 RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli cmp should fail with missing second argument")
+endif()
+
+execute_process(COMMAND "${PROG}" --help RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "Usage:")
+  message(FATAL_ERROR "nhub-cli --help failed: ${rc} ${out}")
+endif()
+
+execute_process(COMMAND "${PROG}" RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "Usage:")
+  message(FATAL_ERROR "nhub-cli no-args failed: ${rc} ${out}")
+endif()
+
+execute_process(COMMAND "${PROG}" unknown-subcmd RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli unknown subcommand should fail")
+endif()
+
 execute_process(COMMAND "${PROG}" release-urls nflow v2.4.34 nflow-v2.4.34.zip RESULT_VARIABLE rc OUTPUT_VARIABLE out)
 if(NOT rc EQUAL 0 OR NOT out MATCHES "https://github.com/N2FlowJS/nflow/releases/download/v2.4.34/SHA256SUMS.txt")
   message(FATAL_ERROR "nhub-cli release-urls failed: ${rc} ${out}")

@@ -27,6 +27,8 @@ static int test_semver_and_registry(void) {
   CHECK(nhub_cmp_semver("1.0.0-1", "1.0.0-alpha") < 0);
   CHECK(nhub_cmp_semver("1.0.0-01", "1.0.0-1") == 0);
   CHECK(nhub_cmp_semver("1.0.0+build1", "1.0.0+build2") == 0);
+  CHECK(nhub_cmp_semver("v01.02.03", "1.2.3") == 0);
+  CHECK(nhub_cmp_semver("01.02.03-rc.1", "1.2.3") < 0);
   CHECK(nhub_cmp_semver(NULL, "1.0.0") < 0);
   CHECK(nhub_cmp_semver(NULL, NULL) == 0);
   CHECK(nhub_is_update_available("1.35.52-rc.1", "v1.35.52") == true);
@@ -76,8 +78,14 @@ static int test_sha256_vectors_and_files(void) {
   CHECK(nhub_verify_file_sha256(tmp_path, "248D6A61D20638B8E5C026930C3E6039A33CE45964FF2167F6ECEDD419DB06C1"));
   CHECK(!nhub_verify_file_sha256(tmp_path, "0000000000000000000000000000000000000000000000000000000000000000"));
   CHECK(!nhub_verify_file_sha256(tmp_path, "short"));
+  CHECK(!nhub_verify_file_sha256(tmp_path, NULL));
+  CHECK(!nhub_verify_file_sha256(NULL, hex));
   CHECK(!nhub_verify_file_sha256("does_not_exist_nhub_xyz.bin", hex));
   remove(tmp_path);
+
+  hex[0] = 'x';
+  nhub_sha256_hex(NULL, hex);
+  CHECK(hex[0] == '\0');
 
   /* SHA256SUMS.txt parsing & lookup */
   const char *sums =
