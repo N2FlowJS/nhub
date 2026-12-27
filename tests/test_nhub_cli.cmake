@@ -65,6 +65,11 @@ if(NOT rc EQUAL 0 OR NOT out MATCHES "update_available=true")
   message(FATAL_ERROR "nhub-cli check failed: ${rc} ${out}")
 endif()
 
+execute_process(COMMAND "${PROG}" check nbase v1.35.52-rc.1 --latest 1.35.52 RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "update_available=true")
+  message(FATAL_ERROR "nhub-cli prerelease check failed: ${rc} ${out}")
+endif()
+
 execute_process(COMMAND "${PROG}" check unknown 1.0.0 --latest 2.0.0 RESULT_VARIABLE rc)
 if(rc EQUAL 0)
   message(FATAL_ERROR "nhub-cli check should fail for unknown app")

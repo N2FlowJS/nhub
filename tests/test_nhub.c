@@ -19,6 +19,13 @@ static int test_semver_and_registry(void) {
   CHECK(nhub_cmp_semver("1.2", "1.2.0") == 0);
   CHECK(nhub_is_update_available("1.35.51", "v1.35.52") == true);
   CHECK(nhub_is_update_available("1.35.52", "v1.35.52") == false);
+  CHECK(nhub_cmp_semver("1.35.52-rc.1", "1.35.52") < 0);
+  CHECK(nhub_cmp_semver("v1.35.52", "1.35.52-rc.2") > 0);
+  CHECK(nhub_cmp_semver("1.0.0-alpha.2", "1.0.0-alpha.10") < 0);
+  CHECK(nhub_cmp_semver("1.0.0-alpha.1", "1.0.0-alpha.beta") < 0);
+  CHECK(nhub_cmp_semver("1.0.0-alpha", "1.0.0-alpha.1") < 0);
+  CHECK(nhub_cmp_semver("1.0.0+build1", "1.0.0+build2") == 0);
+  CHECK(nhub_is_update_available("1.35.52-rc.1", "v1.35.52") == true);
 
   size_t count = 0U;
   const nhub_app_entry_t *apps = nhub_builtin_apps(&count);
@@ -186,8 +193,13 @@ static int test_update_check_and_installed_bins(void) {
   CHECK(nhub_check_update("nflow", "2.5.0", "2.4.34", &st));
   CHECK(st.update_available == false && st.semver_cmp > 0);
 
+  CHECK(nhub_check_update("nbase", "v1.35.52-rc.1", "v1.35.52", &st));
+  CHECK(st.update_available == true && st.semver_cmp < 0);
+
   CHECK(!nhub_check_update("unknown", "1.0.0", "2.0.0", &st));
+  CHECK(!nhub_check_update("", "1.0.0", "2.0.0", &st));
   CHECK(!nhub_check_update(NULL, "1.0.0", "2.0.0", &st));
+  CHECK(!nhub_check_update("nbase", "1.0.0", "2.0.0", NULL));
 
   nhub_registry_app_t app;
   memset(&app, 0, sizeof(app));
