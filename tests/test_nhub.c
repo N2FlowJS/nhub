@@ -86,6 +86,27 @@ static int test_sha256_vectors_and_files(void) {
   CHECK(nhub_lookup_sha256sums(sums, "nbase-1.35.52-Linux.tar.gz", found_hex));
   CHECK(strcmp(found_hex, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1") == 0);
   CHECK(!nhub_lookup_sha256sums(sums, "missing.zip", found_hex));
+
+  /* nhub_parse_sha256sums_line() & nhub_sha256_file() edge cases */
+  char parsed_name[64];
+  char tiny_name[4];
+  CHECK(!nhub_parse_sha256sums_line(NULL, found_hex, parsed_name, sizeof(parsed_name)));
+  CHECK(!nhub_parse_sha256sums_line("", found_hex, parsed_name, sizeof(parsed_name)));
+  CHECK(!nhub_parse_sha256sums_line("# comment line", found_hex, parsed_name, sizeof(parsed_name)));
+  CHECK(!nhub_parse_sha256sums_line("abc123  short.txt", found_hex, parsed_name, sizeof(parsed_name)));
+  CHECK(!nhub_parse_sha256sums_line(
+      "zzzzc44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  badhex.txt",
+      found_hex, parsed_name, sizeof(parsed_name)));
+  CHECK(!nhub_parse_sha256sums_line(
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  toolongname.txt",
+      found_hex, tiny_name, sizeof(tiny_name)));
+  CHECK(nhub_parse_sha256sums_line(
+      "  248D6A61D20638B8E5C026930C3E6039A33CE45964FF2167F6ECEDD419DB06C1  *./app.zip\r\n",
+      found_hex, parsed_name, sizeof(parsed_name)));
+  CHECK(strcmp(parsed_name, "app.zip") == 0);
+  CHECK(!nhub_sha256_file(NULL, file_hex));
+  CHECK(!nhub_sha256_file("", file_hex));
+  CHECK(!nhub_sha256_file("does_not_exist_nhub_xyz.bin", file_hex));
   return 0;
 }
 
