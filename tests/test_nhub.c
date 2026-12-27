@@ -129,13 +129,22 @@ static int test_sha256_vectors_and_files(void) {
 static int test_release_validators(void) {
   CHECK(nhub_valid_repo("N2FlowJS/nbase"));
   CHECK(nhub_valid_repo("N2FlowJS/nflow"));
+  CHECK(nhub_valid_repo("N2FlowJS/.github"));
+  CHECK(!nhub_valid_repo(NULL));
+  CHECK(!nhub_valid_repo(""));
   CHECK(!nhub_valid_repo("N2FlowJS"));
   CHECK(!nhub_valid_repo("N2FlowJS/nbase/extra"));
   CHECK(!nhub_valid_repo("../evil"));
+  CHECK(!nhub_valid_repo("./evil"));
+  CHECK(!nhub_valid_repo("org/."));
+  CHECK(!nhub_valid_repo("org/.."));
   CHECK(!nhub_valid_repo("N2FlowJS/nbase;rm"));
 
   CHECK(nhub_valid_tag("v1.35.52"));
   CHECK(nhub_valid_tag("v2.4.34+1"));
+  CHECK(!nhub_valid_tag(NULL));
+  CHECK(!nhub_valid_tag(""));
+  CHECK(!nhub_valid_tag("."));
   CHECK(!nhub_valid_tag("v1.0;id"));
   CHECK(!nhub_valid_tag("../tag"));
 

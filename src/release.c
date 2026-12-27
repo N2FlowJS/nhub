@@ -20,6 +20,9 @@ bool nhub_valid_repo(const char *repo) {
   if (!slash || slash == repo || slash[1] == '\0' || strchr(slash + 1, '/') != NULL) {
     return false;
   }
+  if ((slash - repo == 1 && repo[0] == '.') || strcmp(slash + 1, ".") == 0) {
+    return false;
+  }
   for (const char *p = repo; *p != '\0'; p++) {
     if (*p == '/') {
       continue;
@@ -48,7 +51,7 @@ bool nhub_valid_asset_name(const char *name) {
 }
 
 bool nhub_valid_tag(const char *tag) {
-  if (!tag || tag[0] == '\0') {
+  if (!tag || tag[0] == '\0' || strcmp(tag, ".") == 0) {
     return false;
   }
   size_t len = strlen(tag);

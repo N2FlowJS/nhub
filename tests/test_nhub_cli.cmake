@@ -76,6 +76,26 @@ if(rc EQUAL 0)
   message(FATAL_ERROR "nhub-cli release-urls should reject traversal tag")
 endif()
 
+execute_process(COMMAND "${PROG}" release-urls ./evil v1.0.0 nbase.zip RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli release-urls should reject single-dot owner")
+endif()
+
+execute_process(COMMAND "${PROG}" release-urls org/. v1.0.0 nbase.zip RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli release-urls should reject single-dot repo")
+endif()
+
+execute_process(COMMAND "${PROG}" release-urls nbase . nbase.zip RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli release-urls should reject single-dot tag")
+endif()
+
+execute_process(COMMAND "${PROG}" release-urls nbase v1.0.0 . RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli release-urls should reject single-dot asset")
+endif()
+
 set(sample_file "${CMAKE_CURRENT_BINARY_DIR}/nhub_smoke_sample.txt")
 set(sums_file "${CMAKE_CURRENT_BINARY_DIR}/SHA256SUMS.txt")
 file(WRITE "${sample_file}" "abc")
