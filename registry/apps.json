@@ -1,0 +1,27 @@
+{
+  "organization": "N2FlowJS",
+  "apps": [
+    {
+      "id": "nbase",
+      "name": "nbase",
+      "description": "Pure C11/C++17 vector, graph & BM25 full-text engine",
+      "repo": "N2FlowJS/nbase",
+      "default_port": 1307,
+      "binaries": {
+        "linux": ["nbased", "nbase-studio", "nbase-cli", "nbase-mcp", "nbase-backup"],
+        "windows": ["nbased.exe", "nbase-studio.exe", "nbase-cli.exe", "nbase-mcp.exe", "nbase-backup.exe"]
+      }
+    },
+    {
+      "id": "nflow",
+      "name": "nflow",
+      "description": "Pure C11 AI Gateway, semantic cache & eval control plane",
+      "repo": "N2FlowJS/nflow",
+      "default_port": 8787,
+      "binaries": {
+        "linux": ["nflowd", "nflow-studio", "nflow-cli", "nflow-mcp"],
+        "windows": ["nflowd.exe", "nflow-studio.exe", "nflow-cli.exe", "nflow-mcp.exe"]
+      }
+    }
+  ]
+}
