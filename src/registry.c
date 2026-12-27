@@ -509,14 +509,22 @@ size_t nhub_count_installed_bins(const nhub_registry_app_t *app, const char *bin
   }
   size_t total = is_windows ? app->windows_bin_count : app->linux_bin_count;
   size_t found = 0U;
-  char sep = is_windows ? '\\' : '/';
+#ifdef _WIN32
+  const char sep = '\\';
+#else
+  const char sep = '/';
+#endif
+  size_t dir_len = strlen(bin_dir);
+  bool has_trailing_sep = (dir_len > 0U && (bin_dir[dir_len - 1U] == '/' || bin_dir[dir_len - 1U] == '\\'));
   for (size_t i = 0U; i < total; i++) {
     const char *bname = is_windows ? app->windows_bins[i] : app->linux_bins[i];
     if (!bname || bname[0] == '\0') {
       continue;
     }
     char full[512];
-    int n = snprintf(full, sizeof(full), "%s%c%s", bin_dir, sep, bname);
+    int n = has_trailing_sep
+                ? snprintf(full, sizeof(full), "%s%s", bin_dir, bname)
+                : snprintf(full, sizeof(full), "%s%c%s", bin_dir, sep, bname);
     if (n <= 0 || (size_t)n >= sizeof(full)) {
       continue;
     }

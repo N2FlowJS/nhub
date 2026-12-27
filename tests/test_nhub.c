@@ -24,7 +24,11 @@ static int test_semver_and_registry(void) {
   CHECK(nhub_cmp_semver("1.0.0-alpha.2", "1.0.0-alpha.10") < 0);
   CHECK(nhub_cmp_semver("1.0.0-alpha.1", "1.0.0-alpha.beta") < 0);
   CHECK(nhub_cmp_semver("1.0.0-alpha", "1.0.0-alpha.1") < 0);
+  CHECK(nhub_cmp_semver("1.0.0-1", "1.0.0-alpha") < 0);
+  CHECK(nhub_cmp_semver("1.0.0-01", "1.0.0-1") == 0);
   CHECK(nhub_cmp_semver("1.0.0+build1", "1.0.0+build2") == 0);
+  CHECK(nhub_cmp_semver(NULL, "1.0.0") < 0);
+  CHECK(nhub_cmp_semver(NULL, NULL) == 0);
   CHECK(nhub_is_update_available("1.35.52-rc.1", "v1.35.52") == true);
 
   size_t count = 0U;
@@ -249,6 +253,17 @@ static int test_update_check_and_installed_bins(void) {
   remove("nhub_probe_bin_a");
   CHECK(nhub_count_installed_bins(&app, ".", false) == 0U);
   CHECK(nhub_count_installed_bins(NULL, ".", false) == 0U);
+  CHECK(nhub_count_installed_bins(&app, NULL, false) == 0U);
+  CHECK(nhub_count_installed_bins(&app, "", false) == 0U);
+
+  app.windows_bin_count = 1U;
+  snprintf(app.windows_bins[0], sizeof(app.windows_bins[0]), "nhub_probe_win.exe");
+  fp = fopen("nhub_probe_win.exe", "wb");
+  CHECK(fp != NULL);
+  fclose(fp);
+  CHECK(nhub_count_installed_bins(&app, ".", true) == 1U);
+  remove("nhub_probe_win.exe");
+  CHECK(nhub_count_installed_bins(&app, ".", true) == 0U);
   return 0;
 }
 
