@@ -60,4 +60,21 @@ if(rc EQUAL 0)
   message(FATAL_ERROR "nhub-cli registry should fail on missing file")
 endif()
 
+execute_process(COMMAND "${PROG}" check nbase 1.35.51 --latest v1.35.52 RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "update_available=true")
+  message(FATAL_ERROR "nhub-cli check failed: ${rc} ${out}")
+endif()
+
+execute_process(COMMAND "${PROG}" check unknown 1.0.0 --latest 2.0.0 RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli check should fail for unknown app")
+endif()
+
+if(DEFINED SRC_DIR)
+  execute_process(COMMAND "${PROG}" status "${SRC_DIR}/registry/apps.json" "${CMAKE_CURRENT_BINARY_DIR}" RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+  if(NOT rc EQUAL 0 OR NOT out MATCHES "nbase" OR NOT out MATCHES "installed=")
+    message(FATAL_ERROR "nhub-cli status failed: ${rc} ${out}")
+  endif()
+endif()
+
 file(REMOVE "${sample_file}" "${sums_file}")

@@ -39,6 +39,13 @@ typedef struct nhub_registry {
   size_t app_count;
 } nhub_registry_t;
 
+typedef struct nhub_update_status {
+  const char *app_id;
+  const char *repo;
+  bool update_available;
+  int semver_cmp;
+} nhub_update_status_t;
+
 /* Compare two semver strings (leading 'v'/'V' allowed).
  * Returns <0 if a<b, 0 if a==b, >0 if a>b. */
 int nhub_cmp_semver(const char *a, const char *b);
@@ -81,6 +88,10 @@ bool nhub_registry_parse(const char *json_text, nhub_registry_t *out_reg);
 bool nhub_registry_load_file(const char *path, nhub_registry_t *out_reg);
 const nhub_registry_app_t *nhub_registry_find(const nhub_registry_t *reg, const char *id);
 void nhub_registry_free(nhub_registry_t *reg);
+
+/* Update eligibility check & local installed-binary probe. */
+bool nhub_check_update(const char *app_id, const char *current, const char *latest, nhub_update_status_t *out_status);
+size_t nhub_count_installed_bins(const nhub_registry_app_t *app, const char *bin_dir, bool is_windows);
 
 #ifdef __cplusplus
 }

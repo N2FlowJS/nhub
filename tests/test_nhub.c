@@ -174,11 +174,43 @@ static int test_registry_loader_and_validation(void) {
   return 0;
 }
 
+static int test_update_check_and_installed_bins(void) {
+  nhub_update_status_t st;
+  CHECK(nhub_check_update("nbase", "1.35.51", "v1.35.52", &st));
+  CHECK(st.update_available == true && st.semver_cmp < 0);
+  CHECK(strcmp(st.repo, "N2FlowJS/nbase") == 0);
+
+  CHECK(nhub_check_update("nflow", "v2.4.34", "2.4.34", &st));
+  CHECK(st.update_available == false && st.semver_cmp == 0);
+
+  CHECK(nhub_check_update("nflow", "2.5.0", "2.4.34", &st));
+  CHECK(st.update_available == false && st.semver_cmp > 0);
+
+  CHECK(!nhub_check_update("unknown", "1.0.0", "2.0.0", &st));
+  CHECK(!nhub_check_update(NULL, "1.0.0", "2.0.0", &st));
+
+  nhub_registry_app_t app;
+  memset(&app, 0, sizeof(app));
+  snprintf(app.id, sizeof(app.id), "demo");
+  app.linux_bin_count = 2U;
+  snprintf(app.linux_bins[0], sizeof(app.linux_bins[0]), "nhub_probe_bin_a");
+  snprintf(app.linux_bins[1], sizeof(app.linux_bins[1]), "nhub_probe_bin_missing");
+  FILE *fp = fopen("nhub_probe_bin_a", "wb");
+  CHECK(fp != NULL);
+  fclose(fp);
+  CHECK(nhub_count_installed_bins(&app, ".", false) == 1U);
+  remove("nhub_probe_bin_a");
+  CHECK(nhub_count_installed_bins(&app, ".", false) == 0U);
+  CHECK(nhub_count_installed_bins(NULL, ".", false) == 0U);
+  return 0;
+}
+
 int main(void) {
   if (test_semver_and_registry() != 0) return 1;
   if (test_sha256_vectors_and_files() != 0) return 1;
   if (test_release_validators() != 0) return 1;
   if (test_registry_loader_and_validation() != 0) return 1;
-  printf("nhub tests passed (semver, registry, sha256, checksums, release-urls verified)\n");
+  if (test_update_check_and_installed_bins() != 0) return 1;
+  printf("nhub tests passed (semver, registry, sha256, checksums, release-urls, status verified)\n");
   return 0;
 }

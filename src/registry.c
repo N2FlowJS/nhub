@@ -482,3 +482,49 @@ void nhub_registry_free(nhub_registry_t *reg) {
   free(reg->apps);
   memset(reg, 0, sizeof(*reg));
 }
+
+bool nhub_check_update(const char *app_id, const char *current, const char *latest, nhub_update_status_t *out_status) {
+  if (!out_status) {
+    return false;
+  }
+  memset(out_status, 0, sizeof(*out_status));
+  if (!app_id || !current || !latest) {
+    return false;
+  }
+  const nhub_app_entry_t *app = nhub_find_app(app_id);
+  if (!app) {
+    return false;
+  }
+  int cmp = nhub_cmp_semver(current, latest);
+  out_status->app_id = app->id;
+  out_status->repo = app->repo;
+  out_status->semver_cmp = cmp;
+  out_status->update_available = (cmp < 0);
+  return true;
+}
+
+size_t nhub_count_installed_bins(const nhub_registry_app_t *app, const char *bin_dir, bool is_windows) {
+  if (!app || !bin_dir || bin_dir[0] == '\0') {
+    return 0U;
+  }
+  size_t total = is_windows ? app->windows_bin_count : app->linux_bin_count;
+  size_t found = 0U;
+  char sep = is_windows ? '\\' : '/';
+  for (size_t i = 0U; i < total; i++) {
+    const char *bname = is_windows ? app->windows_bins[i] : app->linux_bins[i];
+    if (!bname || bname[0] == '\0') {
+      continue;
+    }
+    char full[512];
+    int n = snprintf(full, sizeof(full), "%s%c%s", bin_dir, sep, bname);
+    if (n <= 0 || (size_t)n >= sizeof(full)) {
+      continue;
+    }
+    FILE *fp = fopen(full, "rb");
+    if (fp) {
+      fclose(fp);
+      found++;
+    }
+  }
+  return found;
+}

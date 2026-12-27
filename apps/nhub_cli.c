@@ -11,6 +11,8 @@ static void print_usage(void) {
   printf("  nhub-cli list                              List managed N2FlowJS apps\n");
   printf("  nhub-cli info <app-id>                     Show details for a managed app\n");
   printf("  nhub-cli registry [apps.json]              Load & validate JSON app registry\n");
+  printf("  nhub-cli check <app> <cur> --latest <ver>  Check if update is available for app\n");
+  printf("  nhub-cli status <apps.json> <bin-dir>      Check installed binaries in directory\n");
   printf("  nhub-cli cmp <a> <b>                       Compare two semver strings\n");
   printf("  nhub-cli sha256 <file>                     Compute SHA-256 digest of a file\n");
   printf("  nhub-cli verify <file> <hex|SHA256SUMS>    Verify file against hex or SHA256SUMS.txt\n");
@@ -176,6 +178,37 @@ int main(int argc, char **argv) {
              a->linux_bin_count,
              a->windows_bin_count,
              a->description);
+    }
+    nhub_registry_free(&reg);
+    return 0;
+  }
+  if (argc == 6 && strcmp(argv[1], "check") == 0 && strcmp(argv[4], "--latest") == 0) {
+    nhub_update_status_t st;
+    if (!nhub_check_update(argv[2], argv[3], argv[5], &st)) {
+      fprintf(stderr, "Unknown app or invalid arguments: %s\n", argv[2]);
+      return 1;
+    }
+    printf("app=%s repo=%s current=%s latest=%s update_available=%s cmp=%d\n",
+           st.app_id, st.repo, argv[3], argv[5],
+           st.update_available ? "true" : "false", st.semver_cmp);
+    return 0;
+  }
+  if (argc == 4 && strcmp(argv[1], "status") == 0) {
+    nhub_registry_t reg;
+    if (!nhub_registry_load_file(argv[2], &reg)) {
+      fprintf(stderr, "Failed to load or validate registry: %s\n", argv[2]);
+      return 1;
+    }
+#ifdef _WIN32
+    const bool is_win = true;
+#else
+    const bool is_win = false;
+#endif
+    for (size_t i = 0U; i < reg.app_count; i++) {
+      const nhub_registry_app_t *a = &reg.apps[i];
+      size_t total = is_win ? a->windows_bin_count : a->linux_bin_count;
+      size_t found = nhub_count_installed_bins(a, argv[3], is_win);
+      printf("%-8s  installed=%zu/%zu\n", a->id, found, total);
     }
     nhub_registry_free(&reg);
     return 0;
