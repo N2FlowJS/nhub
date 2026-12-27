@@ -68,4 +68,10 @@ if(NHUB_BUILD_STUDIO)
     message(STATUS "nhub-studio: using shared nui headers from ${NHUB_NUI_INCLUDE_DIR}")
   endif()
   install(TARGETS nhub_studio RUNTIME DESTINATION bin)
+  if(NOT WIN32)
+    add_test(
+      NAME nhub_studio_smoke
+      COMMAND ${CMAKE_COMMAND} -DPROG=$<TARGET_FILE:nhub_studio> -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_nhub_studio.cmake
+    )
+  endif()
 endif()

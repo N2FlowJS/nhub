@@ -16,6 +16,7 @@
 #endif
 
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,8 @@ struct AppViewItem {
   unsigned short port = 0U;
   size_t linux_bins = 0U;
   size_t win_bins = 0U;
+  size_t installed_bins = 0U;
+  size_t target_bins = 0U;
   std::string description;
   std::string releases_url;
 };
@@ -34,11 +37,21 @@ struct AppViewItem {
 struct HubSnapshot {
   std::string organization = "N2FlowJS";
   std::string source = "built-in";
+  std::string bin_dir = ".";
+  size_t total_installed = 0U;
+  size_t total_bins = 0U;
   std::vector<AppViewItem> apps;
 };
 
-HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json") {
+HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json",
+                              const char *bin_dir = ".") {
   HubSnapshot snap;
+  snap.bin_dir = (bin_dir && bin_dir[0] != '\0') ? bin_dir : ".";
+#ifdef _WIN32
+  const bool is_windows = true;
+#else
+  const bool is_windows = false;
+#endif
   nhub_registry_t reg;
   if (nhub_registry_load_file(registry_path, &reg)) {
     snap.organization = reg.organization;
@@ -51,8 +64,12 @@ HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json") 
       item.port = a->default_port;
       item.linux_bins = a->linux_bin_count;
       item.win_bins = a->windows_bin_count;
+      item.target_bins = is_windows ? a->windows_bin_count : a->linux_bin_count;
+      item.installed_bins = nhub_count_installed_bins(a, snap.bin_dir.c_str(), is_windows);
       item.description = a->description;
       item.releases_url = std::string("https://github.com/") + a->repo + "/releases";
+      snap.total_installed += item.installed_bins;
+      snap.total_bins += item.target_bins;
       snap.apps.push_back(item);
     }
     nhub_registry_free(&reg);
@@ -128,7 +145,9 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     SelectObject(hdc, g_win.theme.font_bold);
     SetTextColor(hdc, p.accent_text);
     std::string line1 = g_win.snap.apps[i].id + "  (" + g_win.snap.apps[i].repo + ")  :" +
-                        std::to_string(g_win.snap.apps[i].port);
+                        std::to_string(g_win.snap.apps[i].port) + "  [installed " +
+                        std::to_string(g_win.snap.apps[i].installed_bins) + "/" +
+                        std::to_string(g_win.snap.apps[i].target_bins) + "]";
     TextOutA(hdc, 36, y + 14, line1.c_str(), static_cast<int>(line1.size()));
     SelectObject(hdc, g_win.theme.font_ui);
     SetTextColor(hdc, p.text);
@@ -244,11 +263,14 @@ namespace {
 
 struct GtkHubState {
   bool dark = false;
+  std::string registry_path = "registry/apps.json";
+  std::string bin_dir = ".";
   GtkWidget *window = nullptr;
   GtkWidget *theme_btn = nullptr;
   GtkWidget *apps_box = nullptr;
   GtkWidget *kpi_count = nullptr;
   GtkWidget *kpi_source = nullptr;
+  GtkWidget *kpi_installed = nullptr;
   HubSnapshot snap;
 };
 
@@ -280,8 +302,11 @@ void populate_apps(GtkHubState *st) {
   g_list_free(children);
 
   std::string count_str = std::to_string(st->snap.apps.size());
+  std::string installed_str =
+      std::to_string(st->snap.total_installed) + " / " + std::to_string(st->snap.total_bins);
   gtk_label_set_text(GTK_LABEL(st->kpi_count), count_str.c_str());
   gtk_label_set_text(GTK_LABEL(st->kpi_source), st->snap.source.c_str());
+  gtk_label_set_text(GTK_LABEL(st->kpi_installed), installed_str.c_str());
 
   for (const auto &app : st->snap.apps) {
     std::string heading = app.id + "  (" + app.repo + ")  :" + std::to_string(app.port);
@@ -295,6 +320,10 @@ void populate_apps(GtkHubState *st) {
 #endif
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
     std::string detail = app.description;
+    if (app.target_bins > 0U) {
+      detail += "  [installed " + std::to_string(app.installed_bins) + "/" +
+                std::to_string(app.target_bins) + "]";
+    }
     if (app.linux_bins > 0U || app.win_bins > 0U) {
       detail += "  [linux=" + std::to_string(app.linux_bins) +
                 ", win=" + std::to_string(app.win_bins) + "]";
@@ -321,20 +350,64 @@ void populate_apps(GtkHubState *st) {
 
 void on_reload_registry(GtkButton *, gpointer data) {
   auto *st = static_cast<GtkHubState *>(data);
-  st->snap = load_hub_snapshot();
+  st->snap = load_hub_snapshot(st->registry_path.c_str(), st->bin_dir.c_str());
   populate_apps(st);
 }
 
 }  // namespace
 
 int main(int argc, char **argv) {
+  std::string registry_path = "registry/apps.json";
+  std::string bin_dir = ".";
+  bool dump_status = false;
+  bool got_positional_registry = false;
+
+  for (int i = 1; i < argc; i++) {
+    if (std::strcmp(argv[i], "--dump-status") == 0) {
+      dump_status = true;
+    } else if (std::strcmp(argv[i], "--bin-dir") == 0 && i + 1 < argc) {
+      bin_dir = argv[++i];
+    } else if (!got_positional_registry) {
+      registry_path = argv[i];
+      got_positional_registry = true;
+    }
+  }
+
+  if (dump_status) {
+    HubSnapshot snap = load_hub_snapshot(registry_path.c_str(), bin_dir.c_str());
+    std::printf(
+        "{\"organization\":\"%s\",\"source\":\"%s\",\"app_count\":%zu,"
+        "\"total_installed\":%zu,\"total_bins\":%zu,\"apps\":[",
+        snap.organization.c_str(),
+        snap.source.c_str(),
+        snap.apps.size(),
+        snap.total_installed,
+        snap.total_bins);
+    for (size_t i = 0U; i < snap.apps.size(); i++) {
+      const auto &a = snap.apps[i];
+      std::printf(
+          "%s{\"id\":\"%s\",\"repo\":\"%s\",\"port\":%u,"
+          "\"installed_bins\":%zu,\"target_bins\":%zu}",
+          i == 0U ? "" : ",",
+          a.id.c_str(),
+          a.repo.c_str(),
+          static_cast<unsigned>(a.port),
+          a.installed_bins,
+          a.target_bins);
+    }
+    std::printf("]}\n");
+    return 0;
+  }
+
   gtk_init(&argc, &argv);
 #ifdef NHUB_HAS_NUI
   nui::gtk3::apply_studio_theme("nhub");
 #endif
 
   GtkHubState st;
-  st.snap = load_hub_snapshot(argc >= 2 ? argv[1] : "registry/apps.json");
+  st.registry_path = registry_path;
+  st.bin_dir = bin_dir;
+  st.snap = load_hub_snapshot(st.registry_path.c_str(), st.bin_dir.c_str());
 
   st.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   gtk_window_set_title(GTK_WINDOW(st.window), "nhub — N2FlowJS Hub v" NHUB_VERSION_STR);
@@ -377,12 +450,15 @@ int main(int argc, char **argv) {
   gtk_box_set_homogeneous(GTK_BOX(kpi_row), TRUE);
 #ifdef NHUB_HAS_NUI
   gtk_box_pack_start(GTK_BOX(kpi_row), nui::gtk3::make_kpi_card("Managed Apps", "0", &st.kpi_count), TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(kpi_row), nui::gtk3::make_kpi_card("Installed Bins", "0 / 0", &st.kpi_installed), TRUE, TRUE, 0);
   gtk_box_pack_start(GTK_BOX(kpi_row), nui::gtk3::make_kpi_card("Registry Source", "-", &st.kpi_source), TRUE, TRUE, 0);
   gtk_box_pack_start(GTK_BOX(kpi_row), nui::gtk3::make_kpi_card("SHA-256 Engine", "FIPS 180-4"), TRUE, TRUE, 0);
 #else
   st.kpi_count = gtk_label_new("0");
+  st.kpi_installed = gtk_label_new("0 / 0");
   st.kpi_source = gtk_label_new("-");
   gtk_box_pack_start(GTK_BOX(kpi_row), st.kpi_count, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(kpi_row), st.kpi_installed, TRUE, TRUE, 0);
   gtk_box_pack_start(GTK_BOX(kpi_row), st.kpi_source, TRUE, TRUE, 0);
 #endif
   gtk_box_pack_start(GTK_BOX(body), kpi_row, FALSE, FALSE, 0);
