@@ -119,7 +119,21 @@ static int test_release_validators(void) {
   CHECK(strcmp(dl, "https://github.com/N2FlowJS/nbase/releases/download/v1.35.52/nbase-1.35.52-Linux-x86_64.tar.gz") == 0);
   CHECK(strcmp(sums, "https://github.com/N2FlowJS/nbase/releases/download/v1.35.52/SHA256SUMS.txt") == 0);
 
+  /* Prerelease tags + Windows asset + truncated output buffer guard */
+  CHECK(nhub_build_release_urls("N2FlowJS/nflow", "v2.4.34-rc.1", "nflow-2.4.34-rc.1-win64.zip",
+                                rel, sizeof(rel), dl, sizeof(dl), sums, sizeof(sums)));
+  CHECK(strcmp(rel, "https://github.com/N2FlowJS/nflow/releases/tag/v2.4.34-rc.1") == 0);
+  CHECK(strcmp(dl, "https://github.com/N2FlowJS/nflow/releases/download/v2.4.34-rc.1/nflow-2.4.34-rc.1-win64.zip") == 0);
+  CHECK(strcmp(sums, "https://github.com/N2FlowJS/nflow/releases/download/v2.4.34-rc.1/SHA256SUMS.txt") == 0);
+
+  char tiny[16];
+  tiny[0] = 'X';
+  CHECK(!nhub_build_release_urls("N2FlowJS/nbase", "v1.35.52", "nbase.tar.gz",
+                                 tiny, sizeof(tiny), dl, sizeof(dl), sums, sizeof(sums)));
+  CHECK(tiny[0] == '\0');
   CHECK(!nhub_build_release_urls("bad repo", "v1.0.0", "a.zip", rel, sizeof(rel), dl, sizeof(dl), sums, sizeof(sums)));
+  CHECK(!nhub_build_release_urls("N2FlowJS/nbase", "", "a.zip", rel, sizeof(rel), dl, sizeof(dl), sums, sizeof(sums)));
+  CHECK(!nhub_build_release_urls("N2FlowJS/nbase", "v1.0.0", "", rel, sizeof(rel), dl, sizeof(dl), sums, sizeof(sums)));
   return 0;
 }
 

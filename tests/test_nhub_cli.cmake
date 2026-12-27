@@ -28,6 +28,16 @@ if(NOT rc EQUAL 0 OR NOT out MATCHES "https://github.com/N2FlowJS/nflow/releases
   message(FATAL_ERROR "nhub-cli release-urls failed: ${rc} ${out}")
 endif()
 
+execute_process(COMMAND "${PROG}" release-urls nbase v1.35.52-rc.1 nbase-1.35.52-rc.1-win64.zip RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "download/v1\\.35\\.52-rc\\.1/nbase-1\\.35\\.52-rc\\.1-win64\\.zip")
+  message(FATAL_ERROR "nhub-cli prerelease release-urls failed: ${rc} ${out}")
+endif()
+
+execute_process(COMMAND "${PROG}" release-urls nbase ../bad nbase.zip RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli release-urls should reject traversal tag")
+endif()
+
 set(sample_file "${CMAKE_CURRENT_BINARY_DIR}/nhub_smoke_sample.txt")
 set(sums_file "${CMAKE_CURRENT_BINARY_DIR}/SHA256SUMS.txt")
 file(WRITE "${sample_file}" "abc")
