@@ -9,7 +9,9 @@
 extern "C" {
 #endif
 
+#ifndef NHUB_VERSION_STR
 #define NHUB_VERSION_STR "0.1.1"
+#endif
 #define NHUB_SHA256_HEX_LEN 64U
 #define NHUB_MAX_REGISTRY_APPS 32U
 #define NHUB_MAX_BINARIES 16U

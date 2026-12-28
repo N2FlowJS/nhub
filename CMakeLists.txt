@@ -1,5 +1,14 @@
 cmake_minimum_required(VERSION 3.16)
-project(nhub VERSION 0.1.1 LANGUAGES C CXX)
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/project.conf" NHUB_META_LINES)
+foreach(_line IN LISTS NHUB_META_LINES)
+  if(_line MATCHES "^([A-Z_]+)=(.*)$")
+    set("NHUB_META_${CMAKE_MATCH_1}" "${CMAKE_MATCH_2}")
+  endif()
+endforeach()
+if(NOT DEFINED NHUB_META_VERSION OR "${NHUB_META_VERSION}" STREQUAL "")
+  message(FATAL_ERROR "project.conf missing VERSION")
+endif()
+project(nhub VERSION ${NHUB_META_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -11,6 +20,13 @@ option(NHUB_BUILD_STUDIO "Build native desktop nhub-studio (GTK3 on Linux, Win32
 
 add_library(nhub_static STATIC src/semver.c src/sha256.c src/json_min.c src/release.c src/registry.c)
 target_include_directories(nhub_static PUBLIC include)
+target_compile_definitions(nhub_static PUBLIC
+  NHUB_VERSION_STR="${PROJECT_VERSION}"
+  NHUB_COMPANY_NAME="${NHUB_META_COMPANY_NAME}"
+  NHUB_PRODUCT_NAME="${NHUB_META_PRODUCT_NAME}"
+  NHUB_COPYRIGHT="${NHUB_META_COPYRIGHT}"
+  NHUB_LICENSE_NAME="${NHUB_META_LICENSE}"
+)
 if(MSVC)
   target_compile_definitions(nhub_static PUBLIC _CRT_SECURE_NO_WARNINGS)
 else()
@@ -76,6 +92,27 @@ if(NHUB_BUILD_STUDIO AND NOT ANDROID)
   endif()
 elseif(NHUB_BUILD_STUDIO AND ANDROID)
   message(STATUS "nhub-studio: skipped on Android target (desktop GTK3/Win32 only)")
+endif()
+
+if(WIN32)
+  set(NHUB_WIN_ICON_LINE "/* no embedded icon asset */")
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/nhub.ico")
+    set(NHUB_WIN_ICON_LINE "1 ICON \"${CMAKE_CURRENT_SOURCE_DIR}/assets/nhub.ico\"")
+  endif()
+
+  set(NHUB_WIN_FILEDESC "nhub CLI Central Updater & SHA-256 Verifier")
+  set(NHUB_WIN_INTERNALNAME "nhub-cli")
+  set(NHUB_WIN_ORIGNAME "nhub-cli.exe")
+  configure_file(packaging/windows/nhub.rc.in ${CMAKE_CURRENT_BINARY_DIR}/nhub_cli.rc @ONLY)
+  target_sources(nhub-cli PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/nhub_cli.rc)
+
+  if(NHUB_BUILD_STUDIO AND NOT ANDROID)
+    set(NHUB_WIN_FILEDESC "nhub Studio Desktop Application")
+    set(NHUB_WIN_INTERNALNAME "nhub-studio")
+    set(NHUB_WIN_ORIGNAME "nhub-studio.exe")
+    configure_file(packaging/windows/nhub.rc.in ${CMAKE_CURRENT_BINARY_DIR}/nhub_studio.rc @ONLY)
+    target_sources(nhub_studio PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/nhub_studio.rc)
+  endif()
 endif()
 
 # CPack installers (Linux: TGZ/DEB/RPM, Windows: ZIP; Setup EXE via packaging/windows/nhub.nsi)

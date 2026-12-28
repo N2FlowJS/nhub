@@ -754,6 +754,12 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     if (opts.show_help || opts.show_version) {
       return 0;
     }
+    if (opts.dump_status) {
+      HubSnapshot snap = load_hub_snapshot(opts.registry_path.c_str(), opts.bin_dir.c_str());
+      ReleaseViewState rv = load_release_view(opts);
+      print_hub_status_json(snap, &rv);
+      return 0;
+    }
   }
   g_win.registry_path = opts.registry_path;
   g_win.bin_dir = opts.bin_dir;

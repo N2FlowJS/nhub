@@ -376,6 +376,54 @@ static int test_release_json_and_api_url(void) {
   return 0;
 }
 
+static int test_project_conf_and_version_info(void) {
+  FILE *fp = fopen(NHUB_SOURCE_DIR "/project.conf", "rb");
+  CHECK(fp != NULL);
+  char conf[1024];
+  size_t n = fread(conf, 1U, sizeof(conf) - 1U, fp);
+  fclose(fp);
+  CHECK(n > 0U);
+  conf[n] = '\0';
+
+  const char *ver_pos = strstr(conf, "VERSION=");
+  const char *repo_pos = strstr(conf, "REPO=");
+  CHECK(ver_pos != NULL);
+  CHECK(repo_pos != NULL);
+  CHECK(strstr(conf, "PRODUCT_NAME=nhub") != NULL);
+  CHECK(strstr(conf, "COMPANY_NAME=N2FlowJS") != NULL);
+
+  char ver_buf[64];
+  size_t vi = 0U;
+  for (const char *p = ver_pos + 8; *p != '\0' && *p != '\r' && *p != '\n' && vi + 1U < sizeof(ver_buf); p++) {
+    ver_buf[vi++] = *p;
+  }
+  ver_buf[vi] = '\0';
+  CHECK(strcmp(ver_buf, NHUB_VERSION_STR) == 0);
+  CHECK(nhub_cmp_semver(ver_buf, NHUB_VERSION_STR) == 0);
+
+  char repo_buf[128];
+  size_t ri = 0U;
+  for (const char *p = repo_pos + 5; *p != '\0' && *p != '\r' && *p != '\n' && ri + 1U < sizeof(repo_buf); p++) {
+    repo_buf[ri++] = *p;
+  }
+  repo_buf[ri] = '\0';
+  CHECK(nhub_valid_repo(repo_buf));
+
+  FILE *rcfp = fopen(NHUB_SOURCE_DIR "/packaging/windows/nhub.rc.in", "rb");
+  CHECK(rcfp != NULL);
+  char rc[2048];
+  size_t rn = fread(rc, 1U, sizeof(rc) - 1U, rcfp);
+  fclose(rcfp);
+  CHECK(rn > 0U);
+  rc[rn] = '\0';
+  CHECK(strstr(rc, "VS_VERSION_INFO VERSIONINFO") != NULL);
+  CHECK(strstr(rc, "@NHUB_META_COMPANY_NAME@") != NULL);
+  CHECK(strstr(rc, "@NHUB_META_PRODUCT_NAME@") != NULL);
+  CHECK(strstr(rc, "@NHUB_META_COPYRIGHT@") != NULL);
+  CHECK(strstr(rc, "@PROJECT_VERSION@") != NULL);
+  return 0;
+}
+
 int main(void) {
   if (test_semver_and_registry() != 0) return 1;
   if (test_sha256_vectors_and_files() != 0) return 1;
@@ -383,6 +431,7 @@ int main(void) {
   if (test_registry_loader_and_validation() != 0) return 1;
   if (test_update_check_and_installed_bins() != 0) return 1;
   if (test_release_json_and_api_url() != 0) return 1;
-  printf("nhub tests passed (semver, registry, sha256, checksums, release-urls, release-json, status verified)\n");
+  if (test_project_conf_and_version_info() != 0) return 1;
+  printf("nhub tests passed (semver, registry, sha256, checksums, release-urls, release-json, status, version-sync verified)\n");
   return 0;
 }
