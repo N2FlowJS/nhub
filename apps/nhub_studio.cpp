@@ -230,7 +230,7 @@ struct ReleaseViewState {
 };
 
 bool read_text_file_bounded(const std::string &path, size_t max_bytes, std::string *out_text) {
-  if (!out_text || path.empty()) return false;
+  if (!out_text || !is_regular_file_path(path)) return false;
   FILE *fp = std::fopen(path.c_str(), "rb");
   if (!fp) return false;
   out_text->clear();
@@ -603,10 +603,13 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
     std::string esc_act = json_escape(rv->actual_sha256);
     std::string esc_err = json_escape(rv->error);
     std::string esc_url = json_escape(rv->html_url);
+    std::string esc_dl = json_escape(rv->download_url);
+    std::string esc_sums = json_escape(rv->checksums_url);
     std::printf(
         ",\"release\":{\"tag\":\"%s\",\"asset\":\"%s\",\"asset_size\":%llu,"
         "\"draft\":%s,\"prerelease\":%s,\"expected_sha256\":\"%s\","
-        "\"actual_sha256\":\"%s\",\"status\":\"%s\",\"html_url\":\"%s\",\"error\":\"%s\"}",
+        "\"actual_sha256\":\"%s\",\"status\":\"%s\",\"html_url\":\"%s\","
+        "\"download_url\":\"%s\",\"checksums_url\":\"%s\",\"error\":\"%s\"}",
         esc_tag.c_str(),
         esc_asset.c_str(),
         static_cast<unsigned long long>(rv->asset_size),
@@ -616,6 +619,8 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
         esc_act.c_str(),
         esc_status.c_str(),
         esc_url.c_str(),
+        esc_dl.c_str(),
+        esc_sums.c_str(),
         esc_err.c_str());
   }
   std::printf("}\n");

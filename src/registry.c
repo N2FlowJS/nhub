@@ -262,6 +262,17 @@ bool nhub_registry_load_file(const char *path, nhub_registry_t *out_reg) {
   if (!path || path[0] == '\0' || !out_reg) {
     return false;
   }
+#ifdef _WIN32
+  struct _stat sb;
+  if (_stat(path, &sb) != 0 || (sb.st_mode & _S_IFMT) != _S_IFREG) {
+    return false;
+  }
+#else
+  struct stat sb;
+  if (stat(path, &sb) != 0 || !S_ISREG(sb.st_mode)) {
+    return false;
+  }
+#endif
   FILE *fp = fopen(path, "rb");
   if (!fp) {
     return false;

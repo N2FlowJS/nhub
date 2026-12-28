@@ -199,6 +199,19 @@ if(NOT OUT_RV_OK MATCHES "\"tag\":\"v1\\.2\\.3\"" OR NOT OUT_RV_OK MATCHES "\"st
   file(REMOVE_RECURSE "${RV_DIR}")
   message(FATAL_ERROR "Unexpected release verify JSON: ${OUT_RV_OK}")
 endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON rv_tag ERROR_VARIABLE rv_jerr1 GET "${OUT_RV_OK}" release tag)
+  string(JSON rv_st ERROR_VARIABLE rv_jerr2 GET "${OUT_RV_OK}" release status)
+  string(JSON rv_dl ERROR_VARIABLE rv_jerr3 GET "${OUT_RV_OK}" release download_url)
+  string(JSON rv_cs ERROR_VARIABLE rv_jerr4 GET "${OUT_RV_OK}" release checksums_url)
+  if(rv_jerr1 OR rv_jerr2 OR rv_jerr3 OR rv_jerr4 OR
+     NOT rv_tag STREQUAL "v1.2.3" OR NOT rv_st STREQUAL "verified" OR
+     NOT rv_dl STREQUAL "https://github.com/N2FlowJS/nbase/releases/download/v1.2.3/nbase-linux.tar.gz" OR
+     NOT rv_cs STREQUAL "https://github.com/N2FlowJS/nbase/releases/download/v1.2.3/SHA256SUMS.txt")
+    file(REMOVE_RECURSE "${RV_DIR}")
+    message(FATAL_ERROR "Invalid release JSON fields: ${rv_jerr1} ${rv_jerr2} ${rv_jerr3} ${rv_jerr4} ${OUT_RV_OK}")
+  endif()
+endif()
 
 # Tampered file should report status=mismatch
 file(WRITE "${RV_ASSET_FILE}" "tampered-nbase")
@@ -332,4 +345,18 @@ execute_process(
 )
 if(NOT RC_MVF EQUAL 0 OR NOT OUT_MVF MATCHES "\"status\":\"error\"" OR NOT OUT_MVF MATCHES "failed to hash verify file")
   message(FATAL_ERROR "Expected failed to hash verify file: ${OUT_MVF}")
+endif()
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --release-json "${SRC_DIR}/registry" --asset "a.zip" --dump-status
+  RESULT_VARIABLE RC_DREL OUTPUT_VARIABLE OUT_DREL
+)
+if(NOT RC_DREL EQUAL 0 OR NOT OUT_DREL MATCHES "\"status\":\"error\"" OR NOT OUT_DREL MATCHES "failed to read release json")
+  message(FATAL_ERROR "Expected directory rejection for --release-json: ${OUT_DREL}")
+endif()
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --checksums "${SRC_DIR}/registry" --asset "a.zip" --dump-status
+  RESULT_VARIABLE RC_DSUM OUTPUT_VARIABLE OUT_DSUM
+)
+if(NOT RC_DSUM EQUAL 0 OR NOT OUT_DSUM MATCHES "\"status\":\"error\"" OR NOT OUT_DSUM MATCHES "failed to read checksums file")
+  message(FATAL_ERROR "Expected directory rejection for --checksums: ${OUT_DSUM}")
 endif()

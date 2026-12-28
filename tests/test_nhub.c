@@ -270,6 +270,7 @@ static int test_registry_loader_and_validation(void) {
       "{\"id\":\"dup\",\"repo\":\"N2FlowJS/a\",\"default_port\":80},"
       "{\"id\":\"dup\",\"repo\":\"N2FlowJS/b\",\"default_port\":81}]}", &reg));
   CHECK(!nhub_registry_load_file("nonexistent_registry_xyz.json", &reg));
+  CHECK(!nhub_registry_load_file(NHUB_SOURCE_DIR "/registry", &reg));
   return 0;
 }
 

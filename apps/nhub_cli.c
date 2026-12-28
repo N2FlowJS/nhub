@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static void print_usage(void) {
   printf("nhub-cli v%s — N2FlowJS Central Hub & Updater\n", NHUB_VERSION_STR);
@@ -106,6 +107,20 @@ static void json_escape_print(const char *s) {
 }
 
 static char *read_small_text_file(const char *path) {
+  if (!path || path[0] == '\0') {
+    return NULL;
+  }
+#ifdef _WIN32
+  struct _stat sb;
+  if (_stat(path, &sb) != 0 || (sb.st_mode & _S_IFMT) != _S_IFREG) {
+    return NULL;
+  }
+#else
+  struct stat sb;
+  if (stat(path, &sb) != 0 || !S_ISREG(sb.st_mode)) {
+    return NULL;
+  }
+#endif
   FILE *fp = fopen(path, "rb");
   if (!fp) {
     return NULL;
