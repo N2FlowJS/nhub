@@ -815,4 +815,74 @@ if(dir_src EQUAL 0)
   message(FATAL_ERROR "nhub-cli verify should reject directory checksums path")
 endif()
 
+# Custom --registry resolution across list, info, check, api-url, release-urls, and inspect-release
+set(cust_dir "${CMAKE_CURRENT_BINARY_DIR}/nhub_custom_reg_test")
+file(REMOVE_RECURSE "${cust_dir}")
+file(MAKE_DIRECTORY "${cust_dir}")
+set(cust_reg "${cust_dir}/apps.json")
+set(cust_asset "${cust_dir}/nhub-0.2.0-linux.tar.gz")
+set(cust_sums "${cust_dir}/SHA256SUMS.txt")
+set(cust_rel "${cust_dir}/release.json")
+file(WRITE "${cust_reg}"
+  "{\"organization\":\"N2FlowJS\",\"apps\":[{\"id\":\"nhub\",\"repo\":\"N2FlowJS/nhub\",\"default_port\":9090,\"description\":\"Central updater & launcher\",\"binaries\":{\"linux\":[\"nhub-cli\"],\"windows\":[\"nhub-cli.exe\"]}}]}")
+file(WRITE "${cust_asset}" "nhub-release-payload")
+file(SHA256 "${cust_asset}" cust_hex)
+file(WRITE "${cust_sums}" "${cust_hex}  nhub-0.2.0-linux.tar.gz\n")
+file(WRITE "${cust_rel}"
+  "{\"tag_name\":\"v0.2.0\",\"draft\":false,\"prerelease\":false,"
+  "\"html_url\":\"https://github.com/N2FlowJS/nhub/releases/tag/v0.2.0\","
+  "\"assets\":[{\"name\":\"nhub-0.2.0-linux.tar.gz\",\"size\":20,"
+  "\"browser_download_url\":\"https://github.com/N2FlowJS/nhub/releases/download/v0.2.0/nhub-0.2.0-linux.tar.gz\"},"
+  "{\"name\":\"SHA256SUMS.txt\",\"size\":90,"
+  "\"browser_download_url\":\"https://github.com/N2FlowJS/nhub/releases/download/v0.2.0/SHA256SUMS.txt\"}]}")
+
+execute_process(COMMAND "${PROG}" list --registry "${cust_reg}" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"id\":\"nhub\"" OR NOT out MATCHES "\"default_port\":9090")
+  file(REMOVE_RECURSE "${cust_dir}")
+  message(FATAL_ERROR "nhub-cli list --registry failed (${rc}): ${out}")
+endif()
+
+execute_process(COMMAND "${PROG}" info nhub --registry "${cust_reg}" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"repo\":\"N2FlowJS/nhub\"" OR NOT out MATCHES "\"Central updater & launcher\"")
+  file(REMOVE_RECURSE "${cust_dir}")
+  message(FATAL_ERROR "nhub-cli info --registry failed (${rc}): ${out}")
+endif()
+
+execute_process(COMMAND "${PROG}" check nhub 0.1.1 --latest v0.2.0 --registry "${cust_reg}" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"repo\":\"N2FlowJS/nhub\"" OR NOT out MATCHES "\"update_available\":true")
+  file(REMOVE_RECURSE "${cust_dir}")
+  message(FATAL_ERROR "nhub-cli check --registry failed (${rc}): ${out}")
+endif()
+
+execute_process(COMMAND "${PROG}" api-url nhub v0.2.0 --registry "${cust_reg}" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "https://api\\.github\\.com/repos/N2FlowJS/nhub/releases/tags/v0\\.2\\.0")
+  file(REMOVE_RECURSE "${cust_dir}")
+  message(FATAL_ERROR "nhub-cli api-url --registry failed (${rc}): ${out}")
+endif()
+
+execute_process(COMMAND "${PROG}" release-urls nhub v0.2.0 nhub-0.2.0-linux.tar.gz --registry "${cust_reg}" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "https://github\\.com/N2FlowJS/nhub/releases/download/v0\\.2\\.0/nhub-0\\.2\\.0-linux\\.tar\\.gz")
+  file(REMOVE_RECURSE "${cust_dir}")
+  message(FATAL_ERROR "nhub-cli release-urls --registry failed (${rc}): ${out}")
+endif()
+
+execute_process(COMMAND "${PROG}" inspect-release nhub "${cust_rel}" "nhub-0.2.0-linux.tar.gz" "${cust_sums}" "${cust_asset}" --registry "${cust_reg}" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"repo\":\"N2FlowJS/nhub\"" OR NOT out MATCHES "\"status\":\"verified\"")
+  file(REMOVE_RECURSE "${cust_dir}")
+  message(FATAL_ERROR "nhub-cli inspect-release --registry failed (${rc}): ${out}")
+endif()
+
+execute_process(COMMAND "${PROG}" info nhub --registry RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  file(REMOVE_RECURSE "${cust_dir}")
+  message(FATAL_ERROR "Expected missing --registry value rejection")
+endif()
+execute_process(COMMAND "${PROG}" check nhub 0.1.1 --latest v0.2.0 --registry "${cust_dir}/missing.json" RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  file(REMOVE_RECURSE "${cust_dir}")
+  message(FATAL_ERROR "Expected missing --registry file rejection")
+endif()
+
+file(REMOVE_RECURSE "${cust_dir}")
+
 file(REMOVE "${sample_file}" "${sums_file}")

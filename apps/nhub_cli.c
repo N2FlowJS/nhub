@@ -9,10 +9,12 @@
 static void print_usage(void) {
   printf("nhub-cli v%s — N2FlowJS Central Hub & Updater\n", NHUB_VERSION_STR);
   printf("Usage:\n");
-  printf("  nhub-cli list [--json]                     List managed N2FlowJS apps\n");
-  printf("  nhub-cli info <app-id> [--json]            Show details for a managed app\n");
+  printf("  nhub-cli list [--registry <apps.json>] [--json]\n");
+  printf("                                             List managed N2FlowJS apps\n");
+  printf("  nhub-cli info <app-id> [--registry <apps.json>] [--json]\n");
+  printf("                                             Show details for a managed app\n");
   printf("  nhub-cli registry [apps.json] [--json]     Load & validate JSON app registry\n");
-  printf("  nhub-cli check <app> <cur> --latest <ver> [--json]\n");
+  printf("  nhub-cli check <app> <cur> --latest <ver> [--registry <apps.json>] [--json]\n");
   printf("                                             Check if update is available for app\n");
   printf("  nhub-cli status <apps.json> <bin-dir> [--json]\n");
   printf("                                             Check installed binaries in directory\n");
@@ -20,12 +22,13 @@ static void print_usage(void) {
   printf("  nhub-cli sha256 <file> [--json]            Compute SHA-256 digest of a file\n");
   printf("  nhub-cli verify <file> <hex|SHA256SUMS> [--json]\n");
   printf("                                             Verify file against hex or SHA256SUMS.txt\n");
-  printf("  nhub-cli release-urls <app|repo> <tag> <asset> [--json]\n");
+  printf("  nhub-cli release-urls <app|repo> <tag> <asset> [--registry <apps.json>] [--json]\n");
   printf("                                             Build validated GitHub Release URLs\n");
-  printf("  nhub-cli api-url <app|repo> [tag] [--json] Build GitHub Releases API URL\n");
+  printf("  nhub-cli api-url <app|repo> [tag] [--registry <apps.json>] [--json]\n");
+  printf("                                             Build GitHub Releases API URL\n");
   printf("  nhub-cli parse-release <release.json> <asset> [--json]\n");
   printf("                                             Extract release tag & verified asset URLs\n");
-  printf("  nhub-cli inspect-release <app|repo> <release.json> <asset> <SHA256SUMS> <file> [--json]\n");
+  printf("  nhub-cli inspect-release <app|repo> <release.json> <asset> <SHA256SUMS> <file> [--registry <apps.json>] [--json]\n");
   printf("                                             Dry-run release metadata + SHA-256 verification\n");
   printf("  nhub-cli --version                         Print version\n");
 }
@@ -149,6 +152,101 @@ static char *read_small_text_file(const char *path) {
   return buf;
 }
 
+static bool cli_valid_semver(const char *s) {
+  if (!s) {
+    return false;
+  }
+  while (*s == ' ' || *s == '\t') {
+    s++;
+  }
+  if (*s == 'v' || *s == 'V') {
+    s++;
+  }
+  return isdigit((unsigned char)*s) != 0;
+}
+
+static bool cli_extract_flags(
+    int argc,
+    char **argv,
+    int max_pos,
+    int *out_pargc,
+    const char **pargv,
+    const char **out_reg_path,
+    bool *out_json_mode,
+    const char **out_latest) {
+  int pc = 0;
+  if (out_reg_path) *out_reg_path = NULL;
+  if (out_json_mode) *out_json_mode = false;
+  if (out_latest) *out_latest = NULL;
+  for (int i = 2; i < argc; i++) {
+    const char *a = argv[i];
+    if (out_json_mode && strcmp(a, "--json") == 0) {
+      *out_json_mode = true;
+    } else if (out_reg_path && strcmp(a, "--registry") == 0) {
+      if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+        fprintf(stderr, "Missing or empty value for --registry\n");
+        return false;
+      }
+      *out_reg_path = argv[++i];
+    } else if (out_latest && strcmp(a, "--latest") == 0) {
+      if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+        fprintf(stderr, "Missing or empty value for --latest\n");
+        return false;
+      }
+      *out_latest = argv[++i];
+    } else if (a[0] == '-') {
+      fprintf(stderr, "Unknown option: %s\n", a);
+      return false;
+    } else if (pc < max_pos) {
+      pargv[pc++] = a;
+    } else {
+      fprintf(stderr, "Unexpected argument: %s\n", a);
+      return false;
+    }
+  }
+  *out_pargc = pc;
+  return true;
+}
+
+static bool cli_resolve_app(
+    const char *app_or_repo,
+    const char *reg_path,
+    bool allow_raw_repo,
+    nhub_registry_app_t *out_app) {
+  memset(out_app, 0, sizeof(*out_app));
+  if (!app_or_repo || app_or_repo[0] == '\0') {
+    return false;
+  }
+  if (reg_path) {
+    nhub_registry_t reg;
+    if (!nhub_registry_load_file(reg_path, &reg)) {
+      fprintf(stderr, "Failed to load or validate registry: %s\n", reg_path);
+      return false;
+    }
+    const nhub_registry_app_t *found = nhub_registry_find(&reg, app_or_repo);
+    if (found) {
+      *out_app = *found;
+      nhub_registry_free(&reg);
+      return true;
+    }
+    nhub_registry_free(&reg);
+  }
+  const nhub_app_entry_t *builtin = nhub_find_app(app_or_repo);
+  if (builtin) {
+    snprintf(out_app->id, sizeof(out_app->id), "%s", builtin->id);
+    snprintf(out_app->repo, sizeof(out_app->repo), "%s", builtin->repo);
+    out_app->default_port = builtin->default_port;
+    snprintf(out_app->description, sizeof(out_app->description), "%s", builtin->summary);
+    return true;
+  }
+  if (allow_raw_repo && nhub_valid_repo(app_or_repo)) {
+    snprintf(out_app->id, sizeof(out_app->id), "%s", app_or_repo);
+    snprintf(out_app->repo, sizeof(out_app->repo), "%s", app_or_repo);
+    return true;
+  }
+  return false;
+}
+
 int main(int argc, char **argv) {
   if (argc >= 2 && (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0 ||
                     strcmp(argv[1], "version") == 0)) {
@@ -159,9 +257,44 @@ int main(int argc, char **argv) {
     print_usage();
     return 0;
   }
-  if ((argc == 2 || (argc == 3 && strcmp(argv[2], "--json") == 0)) &&
-      strcmp(argv[1], "list") == 0) {
-    const bool json_mode = (argc == 3);
+  if (argc >= 2 && strcmp(argv[1], "list") == 0) {
+    const char *reg_path = NULL;
+    bool json_mode = false;
+    int pargc = 0;
+    const char *pargv[1];
+    if (!cli_extract_flags(argc, argv, 0, &pargc, pargv, &reg_path, &json_mode, NULL)) {
+      return 1;
+    }
+    if (reg_path) {
+      nhub_registry_t reg;
+      if (!nhub_registry_load_file(reg_path, &reg)) {
+        fprintf(stderr, "Failed to load or validate registry: %s\n", reg_path);
+        return 1;
+      }
+      if (json_mode) {
+        putchar('[');
+        for (size_t i = 0U; i < reg.app_count; i++) {
+          const nhub_registry_app_t *a = &reg.apps[i];
+          if (i > 0U) putchar(',');
+          fputs("{\"id\":", stdout);
+          json_escape_print(a->id);
+          fputs(",\"repo\":", stdout);
+          json_escape_print(a->repo);
+          printf(",\"default_port\":%u,\"summary\":", (unsigned int)a->default_port);
+          json_escape_print(a->description);
+          putchar('}');
+        }
+        fputs("]\n", stdout);
+      } else {
+        for (size_t i = 0U; i < reg.app_count; i++) {
+          const nhub_registry_app_t *a = &reg.apps[i];
+          printf("%-8s  %-16s  :%u  %s\n",
+                 a->id, a->repo, (unsigned int)a->default_port, a->description);
+        }
+      }
+      nhub_registry_free(&reg);
+      return 0;
+    }
     size_t n = 0U;
     const nhub_app_entry_t *apps = nhub_builtin_apps(&n);
     if (json_mode) {
@@ -187,25 +320,31 @@ int main(int argc, char **argv) {
     }
     return 0;
   }
-  if ((argc == 3 || (argc == 4 && strcmp(argv[3], "--json") == 0)) &&
-      strcmp(argv[1], "info") == 0) {
-    const bool json_mode = (argc == 4);
-    const nhub_app_entry_t *app = nhub_find_app(argv[2]);
-    if (!app) {
-      fprintf(stderr, "Unknown app: %s\n", argv[2]);
+  if (argc >= 2 && strcmp(argv[1], "info") == 0) {
+    const char *reg_path = NULL;
+    bool json_mode = false;
+    int pargc = 0;
+    const char *pargv[1];
+    if (!cli_extract_flags(argc, argv, 1, &pargc, pargv, &reg_path, &json_mode, NULL) || pargc != 1) {
+      if (pargc != 1) fprintf(stderr, "Usage: nhub-cli info <app-id> [--registry <apps.json>] [--json]\n");
+      return 1;
+    }
+    nhub_registry_app_t app;
+    if (!cli_resolve_app(pargv[0], reg_path, false, &app)) {
+      fprintf(stderr, "Unknown app: %s\n", pargv[0]);
       return 1;
     }
     if (json_mode) {
       fputs("{\"id\":", stdout);
-      json_escape_print(app->id);
+      json_escape_print(app.id);
       fputs(",\"repo\":", stdout);
-      json_escape_print(app->repo);
-      printf(",\"default_port\":%u,\"summary\":", (unsigned int)app->default_port);
-      json_escape_print(app->summary);
+      json_escape_print(app.repo);
+      printf(",\"default_port\":%u,\"summary\":", (unsigned int)app.default_port);
+      json_escape_print(app.description);
       fputs("}\n", stdout);
     } else {
       printf("id=%s\nrepo=%s\ndefault_port=%u\nsummary=%s\n",
-             app->id, app->repo, (unsigned int)app->default_port, app->summary);
+             app.id, app.repo, (unsigned int)app.default_port, app.description);
     }
     return 0;
   }
@@ -288,39 +427,29 @@ int main(int argc, char **argv) {
     }
     return verified ? 0 : 1;
   }
-  if (argc >= 3 && argc <= 5 && strcmp(argv[1], "api-url") == 0) {
+  if (argc >= 2 && strcmp(argv[1], "api-url") == 0) {
+    const char *reg_path = NULL;
     bool json_mode = false;
-    const char *tag = NULL;
-    if (argc == 4) {
-      if (strcmp(argv[3], "--json") == 0) {
-        json_mode = true;
-      } else if (argv[3][0] == '-') {
-        fprintf(stderr, "Unknown option: %s\n", argv[3]);
-        return 1;
-      } else {
-        tag = argv[3];
-      }
-    } else if (argc == 5) {
-      if (strcmp(argv[4], "--json") != 0 || argv[3][0] == '-') {
-        fprintf(stderr, "Invalid api-url arguments\n");
-        return 1;
-      }
-      tag = argv[3];
-      json_mode = true;
+    int pargc = 0;
+    const char *pargv[2];
+    if (!cli_extract_flags(argc, argv, 2, &pargc, pargv, &reg_path, &json_mode, NULL) || pargc < 1) {
+      fprintf(stderr, "Invalid api-url arguments\n");
+      return 1;
     }
-    const char *repo = argv[2];
-    const nhub_app_entry_t *app = nhub_find_app(argv[2]);
-    if (app) {
-      repo = app->repo;
+    const char *tag = (pargc == 2) ? pargv[1] : NULL;
+    nhub_registry_app_t app;
+    if (!cli_resolve_app(pargv[0], reg_path, true, &app)) {
+      fprintf(stderr, "Invalid api-url parameters\n");
+      return 1;
     }
     char api_url[512];
-    if (!nhub_build_api_release_url(repo, tag, api_url, sizeof(api_url))) {
+    if (!nhub_build_api_release_url(app.repo, tag, api_url, sizeof(api_url))) {
       fprintf(stderr, "Invalid api-url parameters\n");
       return 1;
     }
     if (json_mode) {
       fputs("{\"repo\":", stdout);
-      json_escape_print(repo);
+      json_escape_print(app.repo);
       fputs(",\"tag\":", stdout);
       if (tag) {
         json_escape_print(tag);
@@ -374,26 +503,32 @@ int main(int argc, char **argv) {
     }
     return 0;
   }
-  if ((argc == 5 || (argc == 6 && strcmp(argv[5], "--json") == 0)) &&
-      strcmp(argv[1], "release-urls") == 0) {
-    const bool json_mode = (argc == 6);
-    const char *repo = argv[2];
-    const nhub_app_entry_t *app = nhub_find_app(argv[2]);
-    if (app) {
-      repo = app->repo;
+  if (argc >= 2 && strcmp(argv[1], "release-urls") == 0) {
+    const char *reg_path = NULL;
+    bool json_mode = false;
+    int pargc = 0;
+    const char *pargv[3];
+    if (!cli_extract_flags(argc, argv, 3, &pargc, pargv, &reg_path, &json_mode, NULL) || pargc != 3) {
+      fprintf(stderr, "Invalid release parameters\n");
+      return 1;
+    }
+    nhub_registry_app_t app;
+    if (!cli_resolve_app(pargv[0], reg_path, true, &app)) {
+      fprintf(stderr, "Invalid release parameters\n");
+      return 1;
     }
     char rel[512], dl[512], sums[512];
-    if (!nhub_build_release_urls(repo, argv[3], argv[4], rel, sizeof(rel), dl, sizeof(dl), sums, sizeof(sums))) {
+    if (!nhub_build_release_urls(app.repo, pargv[1], pargv[2], rel, sizeof(rel), dl, sizeof(dl), sums, sizeof(sums))) {
       fprintf(stderr, "Invalid release parameters\n");
       return 1;
     }
     if (json_mode) {
       printf("{\"repo\":");
-      json_escape_print(repo);
+      json_escape_print(app.repo);
       printf(",\"tag\":");
-      json_escape_print(argv[3]);
+      json_escape_print(pargv[1]);
       printf(",\"asset\":");
-      json_escape_print(argv[4]);
+      json_escape_print(pargv[2]);
       printf(",\"release\":");
       json_escape_print(rel);
       printf(",\"download\":");
@@ -465,29 +600,41 @@ int main(int argc, char **argv) {
     nhub_registry_free(&reg);
     return 0;
   }
-  if ((argc == 6 || (argc == 7 && strcmp(argv[6], "--json") == 0)) &&
-      strcmp(argv[1], "check") == 0 && strcmp(argv[4], "--latest") == 0) {
-    const bool json_mode = (argc == 7);
-    nhub_update_status_t st;
-    if (!nhub_check_update(argv[2], argv[3], argv[5], &st)) {
-      fprintf(stderr, "Unknown app or invalid arguments: %s\n", argv[2]);
+  if (argc >= 2 && strcmp(argv[1], "check") == 0) {
+    const char *reg_path = NULL;
+    const char *latest_ver = NULL;
+    bool json_mode = false;
+    int pargc = 0;
+    const char *pargv[2];
+    if (!cli_extract_flags(argc, argv, 2, &pargc, pargv, &reg_path, &json_mode, &latest_ver) ||
+        pargc != 2 || !latest_ver) {
+      fprintf(stderr, "Usage: nhub-cli check <app> <cur> --latest <ver> [--registry <apps.json>] [--json]\n");
       return 1;
     }
+    if (!cli_valid_semver(pargv[1]) || !cli_valid_semver(latest_ver)) {
+      fprintf(stderr, "Invalid semver argument\n");
+      return 1;
+    }
+    nhub_registry_app_t app;
+    if (!cli_resolve_app(pargv[0], reg_path, false, &app)) {
+      fprintf(stderr, "Unknown app or invalid arguments: %s\n", pargv[0]);
+      return 1;
+    }
+    int cmp = nhub_cmp_semver(pargv[1], latest_ver);
+    bool upd = (cmp < 0);
     if (json_mode) {
       fputs("{\"app\":", stdout);
-      json_escape_print(st.app_id);
+      json_escape_print(app.id);
       fputs(",\"repo\":", stdout);
-      json_escape_print(st.repo);
+      json_escape_print(app.repo);
       fputs(",\"current\":", stdout);
-      json_escape_print(argv[3]);
+      json_escape_print(pargv[1]);
       fputs(",\"latest\":", stdout);
-      json_escape_print(argv[5]);
-      printf(",\"update_available\":%s,\"cmp\":%d}\n",
-             st.update_available ? "true" : "false", st.semver_cmp);
+      json_escape_print(latest_ver);
+      printf(",\"update_available\":%s,\"cmp\":%d}\n", upd ? "true" : "false", cmp);
     } else {
       printf("app=%s repo=%s current=%s latest=%s update_available=%s cmp=%d\n",
-             st.app_id, st.repo, argv[3], argv[5],
-             st.update_available ? "true" : "false", st.semver_cmp);
+             app.id, app.repo, pargv[1], latest_ver, upd ? "true" : "false", cmp);
     }
     return 0;
   }
@@ -537,15 +684,25 @@ int main(int argc, char **argv) {
     return 0;
   }
 
-  if ((argc == 7 || (argc == 8 && strcmp(argv[7], "--json") == 0)) &&
-      strcmp(argv[1], "inspect-release") == 0) {
-    const bool json_mode = (argc == 8);
-    const nhub_app_entry_t *app = nhub_find_app(argv[2]);
-    const char *repo = app ? app->repo : argv[2];
-    const char *json_path = argv[3];
-    const char *asset = argv[4];
-    const char *sums_path = argv[5];
-    const char *file_path = argv[6];
+  if (argc >= 2 && strcmp(argv[1], "inspect-release") == 0) {
+    const char *reg_path = NULL;
+    bool json_mode = false;
+    int pargc = 0;
+    const char *pargv[5];
+    if (!cli_extract_flags(argc, argv, 5, &pargc, pargv, &reg_path, &json_mode, NULL) || pargc != 5) {
+      fprintf(stderr, "Invalid inspect-release arguments\n");
+      return 1;
+    }
+    nhub_registry_app_t app;
+    if (!cli_resolve_app(pargv[0], reg_path, true, &app)) {
+      fprintf(stderr, "Unknown app or invalid repo: %s\n", pargv[0]);
+      return 1;
+    }
+    const char *repo = app.repo;
+    const char *json_path = pargv[1];
+    const char *asset = pargv[2];
+    const char *sums_path = pargv[3];
+    const char *file_path = pargv[4];
 
     if (!nhub_valid_repo(repo) || !nhub_valid_asset_name(asset)) {
       fprintf(stderr, "Invalid repo or asset name\n");
