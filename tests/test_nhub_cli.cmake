@@ -926,14 +926,39 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
   string(JSON r_nb_dbin GET "${out_roles}" apps 0 daemon_bin)
   string(JSON r_nb_sready GET "${out_roles}" apps 0 studio_ready)
   string(JSON r_nb_sbin GET "${out_roles}" apps 0 studio_bin)
+  string(JSON r_nb_inst0 GET "${out_roles}" apps 0 installed_list 0)
   string(JSON r_nf_dready GET "${out_roles}" apps 1 daemon_ready)
   string(JSON r_nf_dbin GET "${out_roles}" apps 1 daemon_bin)
+  string(JSON r_nf_miss0 GET "${out_roles}" apps 1 missing_list 0)
   if(NOT r_nb_dready OR NOT r_nb_sready OR r_nf_dready OR
      NOT r_nb_dbin MATCHES "^nbased(\\.exe)?$" OR
      NOT r_nb_sbin MATCHES "^nbase-studio(\\.exe)?$" OR
+     NOT r_nb_inst0 MATCHES "^nbased(\\.exe)?$" OR
+     NOT r_nf_miss0 MATCHES "^nflowd(\\.exe)?$" OR
      NOT r_nf_dbin STREQUAL "")
     file(REMOVE_RECURSE "${cust_dir}")
     message(FATAL_ERROR "Unexpected nhub-cli status role JSON: ${out_roles}")
+  endif()
+endif()
+
+# Verify per-app isolated prefix auto-discovery when --bin-dir is omitted
+if(NHUB_CLI_PY3 AND NOT WIN32)
+  set(cli_pfx_home "${CMAKE_CURRENT_BINARY_DIR}/nhub_cli_pfx_home")
+  file(REMOVE_RECURSE "${cli_pfx_home}")
+  file(MAKE_DIRECTORY "${cli_pfx_home}/.local/share/nbase/bin" "${cli_pfx_home}/.local/share/nflow/bin")
+  file(WRITE "${cli_pfx_home}/.local/share/nbase/bin/nbased" "stub")
+  file(WRITE "${cli_pfx_home}/.local/share/nflow/bin/nflowd" "stub")
+  file(WRITE "${cli_pfx_home}/.local/share/nflow/bin/nflow-studio" "stub")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env "HOME=${cli_pfx_home}" "${PROG}" status --registry "${SRC_DIR}/registry/apps.json" --json
+    RESULT_VARIABLE rc_cpfx
+    OUTPUT_VARIABLE out_cpfx
+    ERROR_VARIABLE err_cpfx
+  )
+  file(REMOVE_RECURSE "${cli_pfx_home}")
+  if(NOT rc_cpfx EQUAL 0 OR NOT out_cpfx MATCHES "\"total_installed\":3")
+    file(REMOVE_RECURSE "${cust_dir}")
+    message(FATAL_ERROR "Expected per-app HOME prefix discovery in nhub-cli (${rc_cpfx}): ${out_cpfx} ${err_cpfx}")
   endif()
 endif()
 

@@ -425,4 +425,32 @@ if(NHUB_PY3 AND NOT WIN32)
       message(FATAL_ERROR "Unexpected port probe JSON: ${OUT_PROBE}")
     endif()
   endif()
+
+  # Per-app isolated HOME prefix auto-discovery when --bin-dir is omitted
+  set(PFX_HOME "${CMAKE_CURRENT_BINARY_DIR}/nhub_studio_pfx_home")
+  file(REMOVE_RECURSE "${PFX_HOME}")
+  file(MAKE_DIRECTORY "${PFX_HOME}/.local/share/nbase/bin" "${PFX_HOME}/.local/share/nflow/bin")
+  file(WRITE "${PFX_HOME}/.local/share/nbase/bin/nbased" "stub")
+  file(WRITE "${PFX_HOME}/.local/share/nbase/bin/nbase-studio" "stub")
+  file(WRITE "${PFX_HOME}/.local/share/nflow/bin/nflowd" "stub")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env "HOME=${PFX_HOME}" "${PROG}" "${SRC_DIR}/registry/apps.json" --dump-status
+    RESULT_VARIABLE RC_PFX
+    OUTPUT_VARIABLE OUT_PFX
+    ERROR_VARIABLE ERR_PFX
+  )
+  file(REMOVE_RECURSE "${PFX_HOME}")
+  if(NOT RC_PFX EQUAL 0)
+    message(FATAL_ERROR "nhub-studio per-app prefix discovery failed (${RC_PFX}): ${ERR_PFX}")
+  endif()
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+    string(JSON pfx_tot GET "${OUT_PFX}" total_installed)
+    string(JSON pfx_dir0 GET "${OUT_PFX}" apps 0 resolved_bin_dir)
+    string(JSON pfx_dir1 GET "${OUT_PFX}" apps 1 resolved_bin_dir)
+    if(NOT pfx_tot EQUAL 3 OR
+       NOT pfx_dir0 MATCHES "nbase/bin$" OR
+       NOT pfx_dir1 MATCHES "nflow/bin$")
+      message(FATAL_ERROR "Unexpected per-app prefix discovery JSON: ${OUT_PFX}")
+    endif()
+  endif()
 endif()

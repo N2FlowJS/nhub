@@ -41,6 +41,7 @@ struct AppViewItem {
   std::string studio_path;
   std::string daemon_bin;
   std::string daemon_path;
+  std::string resolved_bin_dir;
   std::string description;
   std::string releases_url;
 };
@@ -158,6 +159,7 @@ HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json",
       item.win_bins = a->windows_bin_count;
       item.target_bins = is_windows ? a->windows_bin_count : a->linux_bin_count;
       const std::string app_dir = resolve_app_bin_dir(a, snap.bin_dir, is_windows, allow_prefix_fallback);
+      item.resolved_bin_dir = app_dir;
       item.installed_bins = nhub_count_installed_bins(a, app_dir.c_str(), is_windows);
       for (size_t b = 0U; b < item.target_bins; b++) {
         const char *bname = is_windows ? a->windows_bins[b] : a->linux_bins[b];
@@ -619,10 +621,12 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
     std::string esc_repo = json_escape(a.repo);
     std::string esc_studio = json_escape(a.studio_bin);
     std::string esc_daemon = json_escape(a.daemon_bin);
+    std::string esc_rdir = json_escape(a.resolved_bin_dir);
     std::printf(
         "%s{\"id\":\"%s\",\"repo\":\"%s\",\"port\":%u,\"port_open\":%s,"
         "\"studio_bin\":\"%s\",\"studio_ready\":%s,"
         "\"daemon_bin\":\"%s\",\"daemon_ready\":%s,"
+        "\"resolved_bin_dir\":\"%s\","
         "\"installed_bins\":%llu,\"target_bins\":%llu,\"missing_bins\":%llu,\"installed\":",
         i == 0U ? "" : ",",
         esc_id.c_str(),
@@ -633,6 +637,7 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
         a.studio_bin.empty() ? "false" : "true",
         esc_daemon.c_str(),
         a.daemon_bin.empty() ? "false" : "true",
+        esc_rdir.c_str(),
         static_cast<unsigned long long>(a.installed_bins),
         static_cast<unsigned long long>(a.target_bins),
         static_cast<unsigned long long>(a.missing_names.size()));

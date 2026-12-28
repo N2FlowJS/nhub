@@ -182,6 +182,9 @@ static int test_release_validators(void) {
   CHECK(!nhub_valid_github_url("https://api.github.com/"));
   CHECK(!nhub_valid_github_url("https://github.com/N2FlowJS/nbase/../../evil"));
   CHECK(!nhub_valid_github_url("https://api.github.com/repos/N2FlowJS/nbase/../../evil"));
+  CHECK(!nhub_valid_github_url("https://github.com/N2FlowJS/nbase/%2e%2e/evil"));
+  CHECK(!nhub_valid_github_url("https://github.com/N2FlowJS/nbase/%2E%2E/evil"));
+  CHECK(!nhub_valid_github_url("https://github.com/N2FlowJS/nbase/./evil"));
 
   char rel[512], dl[512], sums[512];
   CHECK(nhub_build_release_urls("N2FlowJS/nbase", "v1.35.52", "nbase-1.35.52-Linux-x86_64.tar.gz",

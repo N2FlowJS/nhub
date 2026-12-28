@@ -72,8 +72,18 @@ bool nhub_valid_github_url(const char *url) {
     return false;
   }
   size_t len = strlen(url);
-  if (len > 512U || strstr(url, "..") != NULL) {
+  if (len > 512U || strstr(url, "..") != NULL || strstr(url, "/./") != NULL) {
     return false;
+  }
+  for (size_t i = 0U; i + 5U < len; i++) {
+    if (url[i] == '%' &&
+        (url[i + 1U] == '2') &&
+        (url[i + 2U] == 'e' || url[i + 2U] == 'E') &&
+        url[i + 3U] == '%' &&
+        (url[i + 4U] == '2') &&
+        (url[i + 5U] == 'e' || url[i + 5U] == 'E')) {
+      return false;
+    }
   }
   size_t origin_len = 0U;
   if (strncmp(url, "https://github.com/", 19U) == 0) {

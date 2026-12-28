@@ -737,9 +737,35 @@ int main(int argc, char **argv) {
         json_escape_print(daemon_bin);
         printf(",\"daemon_ready\":%s,\"studio_bin\":", daemon_bin[0] ? "true" : "false");
         json_escape_print(studio_bin);
-        printf(",\"studio_ready\":%s,\"resolved_bin_dir\":", studio_bin[0] ? "true" : "false");
+        fputs(",\"studio_ready\":", stdout);
+        fputs(studio_bin[0] ? "true" : "false", stdout);
+        fputs(",\"resolved_bin_dir\":", stdout);
         json_escape_print(app_dir);
-        putchar('}');
+        fputs(",\"installed_list\":[", stdout);
+        bool first_inst = true;
+        for (size_t b = 0U; b < total; b++) {
+          const char *bname = is_win ? a->windows_bins[b] : a->linux_bins[b];
+          char bpath[1200];
+          if (nhub_probe_join_path(app_dir, bname, bpath, sizeof(bpath)) &&
+              nhub_probe_is_regular_file(bpath)) {
+            if (!first_inst) putchar(',');
+            json_escape_print(bname);
+            first_inst = false;
+          }
+        }
+        fputs("],\"missing_list\":[", stdout);
+        bool first_miss = true;
+        for (size_t b = 0U; b < total; b++) {
+          const char *bname = is_win ? a->windows_bins[b] : a->linux_bins[b];
+          char bpath[1200];
+          if (!nhub_probe_join_path(app_dir, bname, bpath, sizeof(bpath)) ||
+              !nhub_probe_is_regular_file(bpath)) {
+            if (!first_miss) putchar(',');
+            json_escape_print(bname);
+            first_miss = false;
+          }
+        }
+        fputs("]}", stdout);
       }
       printf("],\"total_installed\":%llu,\"total_bins\":%llu,\"total_running\":%llu}\n",
              (unsigned long long)total_installed,
