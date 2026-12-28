@@ -746,4 +746,41 @@ if(rc EQUAL 0)
   message(FATAL_ERROR "nhub-cli release-urls should reject invalid trailing flag")
 endif()
 
+# Cross-platform CRLF *./ SHA256SUMS.txt + spaces (and quotes on POSIX) for inspect-release --json
+set(crlf_dir "${CMAKE_CURRENT_BINARY_DIR}/nhub crlf test")
+if(NOT WIN32)
+  set(crlf_dir "${CMAKE_CURRENT_BINARY_DIR}/nhub \"crlf\" test")
+endif()
+file(REMOVE_RECURSE "${crlf_dir}")
+file(MAKE_DIRECTORY "${crlf_dir}")
+set(crlf_asset "${crlf_dir}/nflow-linux-x86_64.tar.gz")
+set(crlf_sums "${crlf_dir}/SHA256SUMS.txt")
+set(crlf_json "${crlf_dir}/release.json")
+file(WRITE "${crlf_asset}" "crlf-inspect-payload")
+file(SHA256 "${crlf_asset}" crlf_hex)
+string(TOUPPER "${crlf_hex}" crlf_hex_upper)
+file(WRITE "${crlf_sums}" "# comment line\r\n${crlf_hex_upper} *./nflow-linux-x86_64.tar.gz\r\n")
+file(WRITE "${crlf_json}"
+  "{\"tag_name\":\"v2.4.34\",\"draft\":false,\"prerelease\":false,"
+  "\"html_url\":\"https://github.com/N2FlowJS/nflow/releases/tag/v2.4.34\","
+  "\"assets\":[{\"name\":\"nflow-linux-x86_64.tar.gz\",\"size\":20,"
+  "\"browser_download_url\":\"https://github.com/N2FlowJS/nflow/releases/download/v2.4.34/nflow-linux-x86_64.tar.gz\"},"
+  "{\"name\":\"SHA256SUMS.txt\",\"size\":96,"
+  "\"browser_download_url\":\"https://github.com/N2FlowJS/nflow/releases/download/v2.4.34/SHA256SUMS.txt\"}]}")
+execute_process(
+  COMMAND "${PROG}" inspect-release nflow "${crlf_json}" "nflow-linux-x86_64.tar.gz" "${crlf_sums}" "${crlf_asset}" --json
+  RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err
+)
+file(REMOVE_RECURSE "${crlf_dir}")
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"status\":\"verified\"")
+  message(FATAL_ERROR "nhub-cli inspect-release CRLF/spaced-path --json failed (${rc}): ${out} ${err}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON crlf_status ERROR_VARIABLE json_err GET "${out}" status)
+  string(JSON crlf_tag ERROR_VARIABLE json_err2 GET "${out}" tag)
+  if(json_err OR json_err2 OR NOT crlf_status STREQUAL "verified" OR NOT crlf_tag STREQUAL "v2.4.34")
+    message(FATAL_ERROR "nhub-cli inspect-release CRLF --json invalid JSON: ${json_err} ${json_err2} ${out}")
+  endif()
+endif()
+
 file(REMOVE "${sample_file}" "${sums_file}")
