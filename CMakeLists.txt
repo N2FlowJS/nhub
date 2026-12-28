@@ -9,7 +9,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 option(NHUB_BUILD_STUDIO "Build native desktop nhub-studio (GTK3 on Linux, Win32 on Windows)" OFF)
 
-add_library(nhub_static STATIC src/semver.c src/sha256.c src/release.c src/registry.c)
+add_library(nhub_static STATIC src/semver.c src/sha256.c src/json_min.c src/release.c src/registry.c)
 target_include_directories(nhub_static PUBLIC include)
 if(MSVC)
   target_compile_definitions(nhub_static PUBLIC _CRT_SECURE_NO_WARNINGS)

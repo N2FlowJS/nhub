@@ -1,4 +1,5 @@
 #include "nhub.h"
+#include "json_min.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -126,4 +127,215 @@ bool nhub_build_release_urls(
     }
   }
   return true;
+}
+
+bool nhub_build_api_release_url(
+    const char *repo,
+    const char *tag_or_null,
+    char *out_url,
+    size_t out_cap) {
+  if (!out_url || out_cap == 0U || !nhub_valid_repo(repo)) {
+    return false;
+  }
+  int n = -1;
+  if (tag_or_null && tag_or_null[0] != '\0') {
+    if (!nhub_valid_tag(tag_or_null)) {
+      out_url[0] = '\0';
+      return false;
+    }
+    n = snprintf(out_url, out_cap, "https://api.github.com/repos/%s/releases/tags/%s", repo, tag_or_null);
+  } else {
+    n = snprintf(out_url, out_cap, "https://api.github.com/repos/%s/releases/latest", repo);
+  }
+  if (n < 0 || (size_t)n >= out_cap || !nhub_valid_github_url(out_url)) {
+    out_url[0] = '\0';
+    return false;
+  }
+  return true;
+}
+
+static bool parse_release_asset(
+    nhub_json_cursor_t *c,
+    const char *target_asset,
+    nhub_release_info_t *info) {
+  nhub_json_skip_ws(c);
+  if (*c->p != '{') {
+    return false;
+  }
+  c->p++;
+  nhub_json_skip_ws(c);
+  if (*c->p == '}') {
+    c->p++;
+    return true;
+  }
+
+  char name[129] = "";
+  char url[513] = "";
+  uint64_t sz = 0ULL;
+  bool has_name = false;
+  bool has_url = false;
+
+  for (;;) {
+    char key[64];
+    if (!nhub_json_parse_string(c, key, sizeof(key))) {
+      return false;
+    }
+    nhub_json_skip_ws(c);
+    if (*c->p != ':') {
+      return false;
+    }
+    c->p++;
+    if (strcmp(key, "name") == 0) {
+      if (!nhub_json_parse_string(c, name, sizeof(name))) {
+        return false;
+      }
+      has_name = true;
+    } else if (strcmp(key, "browser_download_url") == 0) {
+      if (!nhub_json_parse_string(c, url, sizeof(url))) {
+        return false;
+      }
+      has_url = true;
+    } else if (strcmp(key, "size") == 0) {
+      if (!nhub_json_parse_u64(c, &sz)) {
+        return false;
+      }
+    } else {
+      if (!nhub_json_skip_value(c, 1)) {
+        return false;
+      }
+    }
+    nhub_json_skip_ws(c);
+    if (*c->p == ',') {
+      c->p++;
+      continue;
+    }
+    if (*c->p == '}') {
+      c->p++;
+      break;
+    }
+    return false;
+  }
+
+  if (has_name && has_url) {
+    if (strcmp(name, target_asset) == 0) {
+      if (!nhub_valid_github_url(url)) {
+        return false;
+      }
+      snprintf(info->download_url, sizeof(info->download_url), "%s", url);
+      info->asset_size = sz;
+    } else if (strcmp(name, "SHA256SUMS.txt") == 0 ||
+               (strcmp(name, "SHA256SUMS") == 0 && info->checksums_url[0] == '\0')) {
+      if (!nhub_valid_github_url(url)) {
+        return false;
+      }
+      snprintf(info->checksums_url, sizeof(info->checksums_url), "%s", url);
+    }
+  }
+  return true;
+}
+
+static bool parse_release_assets_array(
+    nhub_json_cursor_t *c,
+    const char *target_asset,
+    nhub_release_info_t *info) {
+  nhub_json_skip_ws(c);
+  if (*c->p != '[') {
+    return false;
+  }
+  c->p++;
+  nhub_json_skip_ws(c);
+  if (*c->p == ']') {
+    c->p++;
+    return true;
+  }
+  for (;;) {
+    if (!parse_release_asset(c, target_asset, info)) {
+      return false;
+    }
+    nhub_json_skip_ws(c);
+    if (*c->p == ',') {
+      c->p++;
+      continue;
+    }
+    if (*c->p == ']') {
+      c->p++;
+      return true;
+    }
+    return false;
+  }
+}
+
+bool nhub_parse_release_json(
+    const char *json_text,
+    const char *asset_name,
+    nhub_release_info_t *out_info) {
+  if (!json_text || !nhub_valid_asset_name(asset_name) || !out_info) {
+    return false;
+  }
+  memset(out_info, 0, sizeof(*out_info));
+  nhub_json_cursor_t cur = {json_text};
+  nhub_json_skip_ws(&cur);
+  if (*cur.p != '{') {
+    return false;
+  }
+  cur.p++;
+  nhub_json_skip_ws(&cur);
+  if (*cur.p == '}') {
+    return false;
+  }
+
+  for (;;) {
+    char key[64];
+    if (!nhub_json_parse_string(&cur, key, sizeof(key))) {
+      return false;
+    }
+    nhub_json_skip_ws(&cur);
+    if (*cur.p != ':') {
+      return false;
+    }
+    cur.p++;
+    if (strcmp(key, "tag_name") == 0) {
+      if (!nhub_json_parse_string(&cur, out_info->tag_name, sizeof(out_info->tag_name)) ||
+          !nhub_valid_tag(out_info->tag_name)) {
+        return false;
+      }
+    } else if (strcmp(key, "html_url") == 0) {
+      if (!nhub_json_parse_string(&cur, out_info->html_url, sizeof(out_info->html_url)) ||
+          !nhub_valid_github_url(out_info->html_url)) {
+        return false;
+      }
+    } else if (strcmp(key, "draft") == 0) {
+      if (!nhub_json_parse_bool(&cur, &out_info->draft)) {
+        return false;
+      }
+    } else if (strcmp(key, "prerelease") == 0) {
+      if (!nhub_json_parse_bool(&cur, &out_info->prerelease)) {
+        return false;
+      }
+    } else if (strcmp(key, "assets") == 0) {
+      if (!parse_release_assets_array(&cur, asset_name, out_info)) {
+        return false;
+      }
+    } else {
+      if (!nhub_json_skip_value(&cur, 1)) {
+        return false;
+      }
+    }
+    nhub_json_skip_ws(&cur);
+    if (*cur.p == ',') {
+      cur.p++;
+      continue;
+    }
+    if (*cur.p == '}') {
+      cur.p++;
+      break;
+    }
+    return false;
+  }
+
+  nhub_json_skip_ws(&cur);
+  if (*cur.p != '\0') {
+    return false;
+  }
+  return out_info->tag_name[0] != '\0' && out_info->download_url[0] != '\0';
 }

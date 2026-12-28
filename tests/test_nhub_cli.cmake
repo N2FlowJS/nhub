@@ -263,4 +263,40 @@ if(rc EQUAL 0)
   message(FATAL_ERROR "nhub-cli status should fail when bin-dir argument is missing")
 endif()
 
+execute_process(COMMAND "${PROG}" api-url nbase RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+string(STRIP "${out}" out_stripped)
+if(NOT rc EQUAL 0 OR NOT out_stripped STREQUAL "https://api.github.com/repos/N2FlowJS/nbase/releases/latest")
+  message(FATAL_ERROR "nhub-cli api-url latest failed: ${rc} ${out_stripped}")
+endif()
+
+execute_process(COMMAND "${PROG}" api-url nflow v2.4.34 RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+string(STRIP "${out}" out_stripped)
+if(NOT rc EQUAL 0 OR NOT out_stripped STREQUAL "https://api.github.com/repos/N2FlowJS/nflow/releases/tags/v2.4.34")
+  message(FATAL_ERROR "nhub-cli api-url tag failed: ${rc} ${out_stripped}")
+endif()
+
+execute_process(COMMAND "${PROG}" api-url ../bad RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli api-url should reject invalid repo")
+endif()
+
+set(rel_json_file "${CMAKE_CURRENT_BINARY_DIR}/nhub_sample_release.json")
+file(WRITE "${rel_json_file}"
+  "{\"tag_name\":\"v2.4.34\",\"draft\":false,\"prerelease\":false,"
+  "\"html_url\":\"https://github.com/N2FlowJS/nflow/releases/tag/v2.4.34\","
+  "\"assets\":[{\"name\":\"nflow-linux-x86_64.tar.gz\",\"size\":4096,"
+  "\"browser_download_url\":\"https://github.com/N2FlowJS/nflow/releases/download/v2.4.34/nflow-linux-x86_64.tar.gz\"},"
+  "{\"name\":\"SHA256SUMS.txt\",\"size\":96,"
+  "\"browser_download_url\":\"https://github.com/N2FlowJS/nflow/releases/download/v2.4.34/SHA256SUMS.txt\"}]}")
+execute_process(COMMAND "${PROG}" parse-release "${rel_json_file}" "nflow-linux-x86_64.tar.gz" RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "tag=v2\\.4\\.34" OR NOT out MATCHES "asset_size=4096" OR NOT out MATCHES "checksums=https://github\\.com/N2FlowJS/nflow/releases/download/v2\\.4\\.34/SHA256SUMS\\.txt")
+  file(REMOVE "${rel_json_file}")
+  message(FATAL_ERROR "nhub-cli parse-release failed: ${rc} ${out}")
+endif()
+execute_process(COMMAND "${PROG}" parse-release "${rel_json_file}" "missing-asset.zip" RESULT_VARIABLE rc)
+file(REMOVE "${rel_json_file}")
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli parse-release should fail on missing asset")
+endif()
+
 file(REMOVE "${sample_file}" "${sums_file}")

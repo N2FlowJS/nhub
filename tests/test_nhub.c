@@ -323,12 +323,66 @@ static int test_update_check_and_installed_bins(void) {
   return 0;
 }
 
+static int test_release_json_and_api_url(void) {
+  char api_url[512];
+  CHECK(nhub_build_api_release_url("N2FlowJS/nbase", NULL, api_url, sizeof(api_url)));
+  CHECK(strcmp(api_url, "https://api.github.com/repos/N2FlowJS/nbase/releases/latest") == 0);
+  CHECK(nhub_build_api_release_url("N2FlowJS/nbase", "v1.35.52", api_url, sizeof(api_url)));
+  CHECK(strcmp(api_url, "https://api.github.com/repos/N2FlowJS/nbase/releases/tags/v1.35.52") == 0);
+  CHECK(!nhub_build_api_release_url("../bad", NULL, api_url, sizeof(api_url)));
+  CHECK(!nhub_build_api_release_url("N2FlowJS/nbase", "../bad", api_url, sizeof(api_url)));
+  CHECK(!nhub_build_api_release_url("N2FlowJS/nbase", NULL, api_url, 16U));
+  CHECK(!nhub_build_api_release_url("N2FlowJS/nbase", NULL, NULL, sizeof(api_url)));
+
+  const char *sample_json =
+      "{"
+      "  \"tag_name\": \"v1.35.52-rc.1\","
+      "  \"draft\": false,"
+      "  \"prerelease\": true,"
+      "  \"author\": {\"login\": \"n2flowjs-bot\", \"meta\": [1, 2, true]},"
+      "  \"html_url\": \"https://github.com/N2FlowJS/nbase/releases/tag/v1.35.52-rc.1\","
+      "  \"assets\": ["
+      "    {\"name\": \"SHA256SUMS\", \"size\": 64, \"browser_download_url\": \"https://github.com/N2FlowJS/nbase/releases/download/v1.35.52-rc.1/SHA256SUMS\"},"
+      "    {\"name\": \"nbase-linux-x86_64.tar.gz\", \"size\": 1048576, \"browser_download_url\": \"https://github.com/N2FlowJS/nbase/releases/download/v1.35.52-rc.1/nbase-linux-x86_64.tar.gz\"},"
+      "    {\"name\": \"SHA256SUMS.txt\", \"size\": 128, \"browser_download_url\": \"https://github.com/N2FlowJS/nbase/releases/download/v1.35.52-rc.1/SHA256SUMS.txt\"}"
+      "  ]"
+      "}";
+  nhub_release_info_t info;
+  CHECK(nhub_parse_release_json(sample_json, "nbase-linux-x86_64.tar.gz", &info));
+  CHECK(strcmp(info.tag_name, "v1.35.52-rc.1") == 0);
+  CHECK(!info.draft && info.prerelease);
+  CHECK(info.asset_size == 1048576ULL);
+  CHECK(strcmp(info.html_url, "https://github.com/N2FlowJS/nbase/releases/tag/v1.35.52-rc.1") == 0);
+  CHECK(strcmp(info.download_url, "https://github.com/N2FlowJS/nbase/releases/download/v1.35.52-rc.1/nbase-linux-x86_64.tar.gz") == 0);
+  CHECK(strcmp(info.checksums_url, "https://github.com/N2FlowJS/nbase/releases/download/v1.35.52-rc.1/SHA256SUMS.txt") == 0);
+
+  /* Reject missing asset, spoofed non-GitHub URL, traversal tag, trailing data, NULLs */
+  CHECK(!nhub_parse_release_json(sample_json, "missing.zip", &info));
+  CHECK(!nhub_parse_release_json(NULL, "nbase.zip", &info));
+  CHECK(!nhub_parse_release_json(sample_json, "../bad", &info));
+  CHECK(!nhub_parse_release_json(sample_json, "nbase-linux-x86_64.tar.gz", NULL));
+  CHECK(!nhub_parse_release_json(
+      "{\"tag_name\":\"v1.0.0\",\"assets\":[{\"name\":\"a.zip\",\"browser_download_url\":\"https://evil.example.com/a.zip\"}]}",
+      "a.zip", &info));
+  CHECK(!nhub_parse_release_json(
+      "{\"tag_name\":\"../bad\",\"assets\":[{\"name\":\"a.zip\",\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v1.0.0/a.zip\"}]}",
+      "a.zip", &info));
+  CHECK(!nhub_parse_release_json(
+      "{\"tag_name\":\"v1.0.0\",\"html_url\":\"https://evil.example.com\",\"assets\":[{\"name\":\"a.zip\",\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v1.0.0/a.zip\"}]}",
+      "a.zip", &info));
+  CHECK(!nhub_parse_release_json(
+      "{\"tag_name\":\"v1.0.0\",\"assets\":[{\"name\":\"a.zip\",\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v1.0.0/a.zip\"}]} extra",
+      "a.zip", &info));
+  return 0;
+}
+
 int main(void) {
   if (test_semver_and_registry() != 0) return 1;
   if (test_sha256_vectors_and_files() != 0) return 1;
   if (test_release_validators() != 0) return 1;
   if (test_registry_loader_and_validation() != 0) return 1;
   if (test_update_check_and_installed_bins() != 0) return 1;
-  printf("nhub tests passed (semver, registry, sha256, checksums, release-urls, status verified)\n");
+  if (test_release_json_and_api_url() != 0) return 1;
+  printf("nhub tests passed (semver, registry, sha256, checksums, release-urls, release-json, status verified)\n");
   return 0;
 }

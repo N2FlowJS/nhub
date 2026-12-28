@@ -18,6 +18,9 @@ static void print_usage(void) {
   printf("  nhub-cli verify <file> <hex|SHA256SUMS>    Verify file against hex or SHA256SUMS.txt\n");
   printf("  nhub-cli release-urls <app|repo> <tag> <asset>\n");
   printf("                                             Build validated GitHub Release URLs\n");
+  printf("  nhub-cli api-url <app|repo> [tag]          Build GitHub Releases API URL\n");
+  printf("  nhub-cli parse-release <release.json> <asset>\n");
+  printf("                                             Extract release tag & verified asset URLs\n");
   printf("  nhub-cli --version                         Print version\n");
 }
 
@@ -147,6 +150,44 @@ int main(int argc, char **argv) {
     printf("OK: %s (%s)\n", file_path, actual);
     return 0;
   }
+  if (argc >= 3 && argc <= 4 && strcmp(argv[1], "api-url") == 0) {
+    const char *repo = argv[2];
+    const nhub_app_entry_t *app = nhub_find_app(argv[2]);
+    if (app) {
+      repo = app->repo;
+    }
+    const char *tag = (argc == 4) ? argv[3] : NULL;
+    char api_url[512];
+    if (!nhub_build_api_release_url(repo, tag, api_url, sizeof(api_url))) {
+      fprintf(stderr, "Invalid api-url parameters\n");
+      return 1;
+    }
+    printf("%s\n", api_url);
+    return 0;
+  }
+  if (argc == 4 && strcmp(argv[1], "parse-release") == 0) {
+    char *json_text = read_small_text_file(argv[2]);
+    if (!json_text) {
+      fprintf(stderr, "Failed to read release JSON: %s\n", argv[2]);
+      return 1;
+    }
+    nhub_release_info_t info;
+    bool ok = nhub_parse_release_json(json_text, argv[3], &info);
+    free(json_text);
+    if (!ok) {
+      fprintf(stderr, "Invalid release JSON or asset '%s' not found\n", argv[3]);
+      return 1;
+    }
+    printf("tag=%s\ndraft=%s\nprerelease=%s\nhtml_url=%s\ndownload=%s\nchecksums=%s\nasset_size=%llu\n",
+           info.tag_name,
+           info.draft ? "true" : "false",
+           info.prerelease ? "true" : "false",
+           info.html_url,
+           info.download_url,
+           info.checksums_url,
+           (unsigned long long)info.asset_size);
+    return 0;
+  }
   if (argc == 5 && strcmp(argv[1], "release-urls") == 0) {
     const char *repo = argv[2];
     const nhub_app_entry_t *app = nhub_find_app(argv[2]);
@@ -168,15 +209,15 @@ int main(int argc, char **argv) {
       fprintf(stderr, "Failed to load or validate registry: %s\n", path);
       return 1;
     }
-    printf("organization=%s\napps=%zu\n", reg.organization, reg.app_count);
+    printf("organization=%s\napps=%llu\n", reg.organization, (unsigned long long)reg.app_count);
     for (size_t i = 0U; i < reg.app_count; i++) {
       const nhub_registry_app_t *a = &reg.apps[i];
-      printf("%-8s  %-16s  :%-5u  linux=%zu  windows=%zu  %s\n",
+      printf("%-8s  %-16s  :%-5u  linux=%llu  windows=%llu  %s\n",
              a->id,
              a->repo,
              (unsigned int)a->default_port,
-             a->linux_bin_count,
-             a->windows_bin_count,
+             (unsigned long long)a->linux_bin_count,
+             (unsigned long long)a->windows_bin_count,
              a->description);
     }
     nhub_registry_free(&reg);
@@ -208,7 +249,8 @@ int main(int argc, char **argv) {
       const nhub_registry_app_t *a = &reg.apps[i];
       size_t total = is_win ? a->windows_bin_count : a->linux_bin_count;
       size_t found = nhub_count_installed_bins(a, argv[3], is_win);
-      printf("%-8s  installed=%zu/%zu\n", a->id, found, total);
+      printf("%-8s  installed=%llu/%llu\n",
+             a->id, (unsigned long long)found, (unsigned long long)total);
     }
     nhub_registry_free(&reg);
     return 0;

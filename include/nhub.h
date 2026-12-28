@@ -83,6 +83,29 @@ bool nhub_build_release_urls(
     char *out_checksums_url,
     size_t checksums_cap);
 
+typedef struct nhub_release_info {
+  char tag_name[65];
+  char html_url[513];
+  char download_url[513];
+  char checksums_url[513];
+  uint64_t asset_size;
+  bool draft;
+  bool prerelease;
+} nhub_release_info_t;
+
+/* Build validated GitHub Releases API URL (/releases/latest or /releases/tags/<tag>). */
+bool nhub_build_api_release_url(
+    const char *repo,
+    const char *tag_or_null,
+    char *out_url,
+    size_t out_cap);
+
+/* Parse GitHub Release API JSON to extract tag, flags, asset URL, and SHA256SUMS URL. */
+bool nhub_parse_release_json(
+    const char *json_text,
+    const char *asset_name,
+    nhub_release_info_t *out_info);
+
 /* JSON App Registry loader & validator (registry/apps.json). */
 bool nhub_registry_parse(const char *json_text, nhub_registry_t *out_reg);
 bool nhub_registry_load_file(const char *path, nhub_registry_t *out_reg);

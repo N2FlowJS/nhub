@@ -1,191 +1,19 @@
 #include "nhub.h"
+#include "json_min.h"
 
 #include <ctype.h>
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
-typedef struct json_cursor {
-  const char *p;
-} json_cursor_t;
-
-static void skip_ws(json_cursor_t *c) {
-  while (*c->p == ' ' || *c->p == '\t' || *c->p == '\r' || *c->p == '\n') {
-    c->p++;
-  }
-}
-
-static bool parse_json_string(json_cursor_t *c, char *out, size_t cap) {
-  skip_ws(c);
-  if (*c->p != '"') {
+static bool parse_json_u32(nhub_json_cursor_t *c, uint32_t *out) {
+  uint64_t val = 0ULL;
+  if (!nhub_json_parse_u64(c, &val) || val > UINT32_MAX) {
     return false;
   }
-  c->p++;
-  size_t len = 0U;
-  while (*c->p != '\0' && *c->p != '"') {
-    unsigned char ch = (unsigned char)*c->p;
-    if (ch < 0x20U) {
-      return false;
-    }
-    if (*c->p == '\\') {
-      c->p++;
-      if (*c->p == '\0') {
-        return false;
-      }
-      char decoded = *c->p;
-      switch (*c->p) {
-        case '"': decoded = '"'; break;
-        case '\\': decoded = '\\'; break;
-        case '/': decoded = '/'; break;
-        case 'b': decoded = '\b'; break;
-        case 'f': decoded = '\f'; break;
-        case 'n': decoded = '\n'; break;
-        case 'r': decoded = '\r'; break;
-        case 't': decoded = '\t'; break;
-        case 'u': {
-          unsigned int code = 0U;
-          for (int i = 0; i < 4; i++) {
-            c->p++;
-            unsigned char hx = (unsigned char)*c->p;
-            if (!isxdigit(hx)) {
-              return false;
-            }
-            code <<= 4U;
-            if (hx >= '0' && hx <= '9') code |= (unsigned int)(hx - '0');
-            else if (hx >= 'a' && hx <= 'f') code |= (unsigned int)(hx - 'a' + 10);
-            else code |= (unsigned int)(hx - 'A' + 10);
-          }
-          decoded = (code >= 0x20U && code < 0x7FU) ? (char)code : '?';
-          break;
-        }
-        default:
-          return false;
-      }
-      if (out && len + 1U < cap) {
-        out[len++] = decoded;
-      } else if (out) {
-        return false;
-      }
-      c->p++;
-    } else {
-      if (out) {
-        if (len + 1U >= cap) {
-          return false;
-        }
-        out[len++] = *c->p;
-      }
-      c->p++;
-    }
-  }
-  if (*c->p != '"') {
-    return false;
-  }
-  c->p++;
-  if (out && cap > 0U) {
-    out[len] = '\0';
-  }
-  return true;
-}
-
-static bool parse_json_u32(json_cursor_t *c, uint32_t *out) {
-  skip_ws(c);
-  if (!isdigit((unsigned char)*c->p)) {
-    return false;
-  }
-  errno = 0;
-  char *end = NULL;
-  unsigned long val = strtoul(c->p, &end, 10);
-  if (errno != 0 || end == c->p || val > UINT32_MAX) {
-    return false;
-  }
-  if (*end == '.' || *end == 'e' || *end == 'E') {
-    return false;
-  }
-  c->p = end;
   *out = (uint32_t)val;
   return true;
-}
-
-static bool skip_json_value(json_cursor_t *c, int depth);
-
-static bool skip_json_array(json_cursor_t *c, int depth) {
-  if (depth > 32) return false;
-  c->p++;
-  skip_ws(c);
-  if (*c->p == ']') {
-    c->p++;
-    return true;
-  }
-  for (;;) {
-    if (!skip_json_value(c, depth + 1)) return false;
-    skip_ws(c);
-    if (*c->p == ',') {
-      c->p++;
-      continue;
-    }
-    if (*c->p == ']') {
-      c->p++;
-      return true;
-    }
-    return false;
-  }
-}
-
-static bool skip_json_object(json_cursor_t *c, int depth) {
-  if (depth > 32) return false;
-  c->p++;
-  skip_ws(c);
-  if (*c->p == '}') {
-    c->p++;
-    return true;
-  }
-  for (;;) {
-    if (!parse_json_string(c, NULL, 0U)) return false;
-    skip_ws(c);
-    if (*c->p != ':') return false;
-    c->p++;
-    if (!skip_json_value(c, depth + 1)) return false;
-    skip_ws(c);
-    if (*c->p == ',') {
-      c->p++;
-      continue;
-    }
-    if (*c->p == '}') {
-      c->p++;
-      return true;
-    }
-    return false;
-  }
-}
-
-static bool skip_json_value(json_cursor_t *c, int depth) {
-  skip_ws(c);
-  if (*c->p == '"') return parse_json_string(c, NULL, 0U);
-  if (*c->p == '{') return skip_json_object(c, depth);
-  if (*c->p == '[') return skip_json_array(c, depth);
-  if (strncmp(c->p, "true", 4U) == 0) { c->p += 4; return true; }
-  if (strncmp(c->p, "false", 5U) == 0) { c->p += 5; return true; }
-  if (strncmp(c->p, "null", 4U) == 0) { c->p += 4; return true; }
-  if (*c->p == '-' || isdigit((unsigned char)*c->p)) {
-    if (*c->p == '-') c->p++;
-    if (!isdigit((unsigned char)*c->p)) return false;
-    while (isdigit((unsigned char)*c->p)) c->p++;
-    if (*c->p == '.') {
-      c->p++;
-      if (!isdigit((unsigned char)*c->p)) return false;
-      while (isdigit((unsigned char)*c->p)) c->p++;
-    }
-    if (*c->p == 'e' || *c->p == 'E') {
-      c->p++;
-      if (*c->p == '+' || *c->p == '-') c->p++;
-      if (!isdigit((unsigned char)*c->p)) return false;
-      while (isdigit((unsigned char)*c->p)) c->p++;
-    }
-    return true;
-  }
-  return false;
 }
 
 static bool valid_app_id(const char *id) {
@@ -197,11 +25,11 @@ static bool valid_app_id(const char *id) {
   return true;
 }
 
-static bool parse_binary_list(json_cursor_t *c, char bins[NHUB_MAX_BINARIES][64], size_t *out_cnt) {
-  skip_ws(c);
+static bool parse_binary_list(nhub_json_cursor_t *c, char bins[NHUB_MAX_BINARIES][64], size_t *out_cnt) {
+  nhub_json_skip_ws(c);
   if (*c->p != '[') return false;
   c->p++;
-  skip_ws(c);
+  nhub_json_skip_ws(c);
   *out_cnt = 0U;
   if (*c->p == ']') {
     c->p++;
@@ -209,10 +37,10 @@ static bool parse_binary_list(json_cursor_t *c, char bins[NHUB_MAX_BINARIES][64]
   }
   for (;;) {
     if (*out_cnt >= NHUB_MAX_BINARIES) return false;
-    if (!parse_json_string(c, bins[*out_cnt], 64U)) return false;
+    if (!nhub_json_parse_string(c, bins[*out_cnt], 64U)) return false;
     if (!nhub_valid_asset_name(bins[*out_cnt])) return false;
     (*out_cnt)++;
-    skip_ws(c);
+    nhub_json_skip_ws(c);
     if (*c->p == ',') {
       c->p++;
       continue;
@@ -225,19 +53,19 @@ static bool parse_binary_list(json_cursor_t *c, char bins[NHUB_MAX_BINARIES][64]
   }
 }
 
-static bool parse_binaries_obj(json_cursor_t *c, nhub_registry_app_t *app) {
-  skip_ws(c);
+static bool parse_binaries_obj(nhub_json_cursor_t *c, nhub_registry_app_t *app) {
+  nhub_json_skip_ws(c);
   if (*c->p != '{') return false;
   c->p++;
-  skip_ws(c);
+  nhub_json_skip_ws(c);
   if (*c->p == '}') {
     c->p++;
     return true;
   }
   for (;;) {
     char key[32];
-    if (!parse_json_string(c, key, sizeof(key))) return false;
-    skip_ws(c);
+    if (!nhub_json_parse_string(c, key, sizeof(key))) return false;
+    nhub_json_skip_ws(c);
     if (*c->p != ':') return false;
     c->p++;
     if (strcmp(key, "linux") == 0) {
@@ -245,9 +73,9 @@ static bool parse_binaries_obj(json_cursor_t *c, nhub_registry_app_t *app) {
     } else if (strcmp(key, "windows") == 0) {
       if (!parse_binary_list(c, app->windows_bins, &app->windows_bin_count)) return false;
     } else {
-      if (!skip_json_value(c, 1)) return false;
+      if (!nhub_json_skip_value(c, 1)) return false;
     }
-    skip_ws(c);
+    nhub_json_skip_ws(c);
     if (*c->p == ',') {
       c->p++;
       continue;
@@ -260,29 +88,29 @@ static bool parse_binaries_obj(json_cursor_t *c, nhub_registry_app_t *app) {
   }
 }
 
-static bool parse_app_obj(json_cursor_t *c, nhub_registry_app_t *app) {
+static bool parse_app_obj(nhub_json_cursor_t *c, nhub_registry_app_t *app) {
   memset(app, 0, sizeof(*app));
-  skip_ws(c);
+  nhub_json_skip_ws(c);
   if (*c->p != '{') return false;
   c->p++;
-  skip_ws(c);
+  nhub_json_skip_ws(c);
   if (*c->p == '}') {
     return false;
   }
   for (;;) {
     char key[32];
-    if (!parse_json_string(c, key, sizeof(key))) return false;
-    skip_ws(c);
+    if (!nhub_json_parse_string(c, key, sizeof(key))) return false;
+    nhub_json_skip_ws(c);
     if (*c->p != ':') return false;
     c->p++;
     if (strcmp(key, "id") == 0) {
-      if (!parse_json_string(c, app->id, sizeof(app->id))) return false;
+      if (!nhub_json_parse_string(c, app->id, sizeof(app->id))) return false;
     } else if (strcmp(key, "name") == 0) {
-      if (!parse_json_string(c, app->name, sizeof(app->name))) return false;
+      if (!nhub_json_parse_string(c, app->name, sizeof(app->name))) return false;
     } else if (strcmp(key, "description") == 0) {
-      if (!parse_json_string(c, app->description, sizeof(app->description))) return false;
+      if (!nhub_json_parse_string(c, app->description, sizeof(app->description))) return false;
     } else if (strcmp(key, "repo") == 0) {
-      if (!parse_json_string(c, app->repo, sizeof(app->repo))) return false;
+      if (!nhub_json_parse_string(c, app->repo, sizeof(app->repo))) return false;
     } else if (strcmp(key, "default_port") == 0) {
       uint32_t p32 = 0U;
       if (!parse_json_u32(c, &p32) || p32 == 0U || p32 > 65535U) return false;
@@ -290,9 +118,9 @@ static bool parse_app_obj(json_cursor_t *c, nhub_registry_app_t *app) {
     } else if (strcmp(key, "binaries") == 0) {
       if (!parse_binaries_obj(c, app)) return false;
     } else {
-      if (!skip_json_value(c, 1)) return false;
+      if (!nhub_json_skip_value(c, 1)) return false;
     }
-    skip_ws(c);
+    nhub_json_skip_ws(c);
     if (*c->p == ',') {
       c->p++;
       continue;
@@ -327,14 +155,14 @@ bool nhub_registry_parse(const char *json_text, nhub_registry_t *out_reg) {
     return false;
   }
 
-  json_cursor_t c = {json_text};
-  skip_ws(&c);
+  nhub_json_cursor_t c = {json_text};
+  nhub_json_skip_ws(&c);
   if (*c.p != '{') {
     nhub_registry_free(out_reg);
     return false;
   }
   c.p++;
-  skip_ws(&c);
+  nhub_json_skip_ws(&c);
   if (*c.p == '}') {
     nhub_registry_free(out_reg);
     return false;
@@ -343,30 +171,30 @@ bool nhub_registry_parse(const char *json_text, nhub_registry_t *out_reg) {
   bool saw_apps = false;
   for (;;) {
     char key[32];
-    if (!parse_json_string(&c, key, sizeof(key))) {
+    if (!nhub_json_parse_string(&c, key, sizeof(key))) {
       nhub_registry_free(out_reg);
       return false;
     }
-    skip_ws(&c);
+    nhub_json_skip_ws(&c);
     if (*c.p != ':') {
       nhub_registry_free(out_reg);
       return false;
     }
     c.p++;
     if (strcmp(key, "organization") == 0) {
-      if (!parse_json_string(&c, out_reg->organization, sizeof(out_reg->organization))) {
+      if (!nhub_json_parse_string(&c, out_reg->organization, sizeof(out_reg->organization))) {
         nhub_registry_free(out_reg);
         return false;
       }
     } else if (strcmp(key, "apps") == 0) {
       saw_apps = true;
-      skip_ws(&c);
+      nhub_json_skip_ws(&c);
       if (*c.p != '[') {
         nhub_registry_free(out_reg);
         return false;
       }
       c.p++;
-      skip_ws(&c);
+      nhub_json_skip_ws(&c);
       if (*c.p != ']') {
         for (;;) {
           if (out_reg->app_count >= NHUB_MAX_REGISTRY_APPS) {
@@ -385,7 +213,7 @@ bool nhub_registry_parse(const char *json_text, nhub_registry_t *out_reg) {
             }
           }
           out_reg->app_count++;
-          skip_ws(&c);
+          nhub_json_skip_ws(&c);
           if (*c.p == ',') {
             c.p++;
             continue;
@@ -401,12 +229,12 @@ bool nhub_registry_parse(const char *json_text, nhub_registry_t *out_reg) {
         c.p++;
       }
     } else {
-      if (!skip_json_value(&c, 1)) {
+      if (!nhub_json_skip_value(&c, 1)) {
         nhub_registry_free(out_reg);
         return false;
       }
     }
-    skip_ws(&c);
+    nhub_json_skip_ws(&c);
     if (*c.p == ',') {
       c.p++;
       continue;
@@ -419,7 +247,7 @@ bool nhub_registry_parse(const char *json_text, nhub_registry_t *out_reg) {
     return false;
   }
 
-  skip_ws(&c);
+  nhub_json_skip_ws(&c);
   if (*c.p != '\0' || !saw_apps || out_reg->organization[0] == '\0' || out_reg->app_count == 0U) {
     nhub_registry_free(out_reg);
     return false;
