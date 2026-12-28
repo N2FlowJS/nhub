@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`nhub-cli inspect-release` End-to-End Verification Command (`apps/nhub_cli.c`, `tests/test_nhub_cli.cmake`)**: Combined `nhub_build_api_release_url()`, `nhub_parse_release_json()`, `nhub_lookup_sha256sums()`, `nhub_sha256_file()`, and `nhub_verify_file_sha256()` into `nhub-cli inspect-release <app|repo> <release.json> <asset> <SHA256SUMS> <file>` reporting `api_url`, `tag`, `download`, `checksums`, expected/actual SHA-256, and `status=verified|mismatch` (exiting non-zero on mismatch or invalid inputs), verified in `nhub_cli_smoke`.
+
 ## [0.1.1] - 2026-12-28
 
 ### Fixed

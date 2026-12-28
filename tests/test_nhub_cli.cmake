@@ -294,9 +294,44 @@ if(NOT rc EQUAL 0 OR NOT out MATCHES "tag=v2\\.4\\.34" OR NOT out MATCHES "asset
   message(FATAL_ERROR "nhub-cli parse-release failed: ${rc} ${out}")
 endif()
 execute_process(COMMAND "${PROG}" parse-release "${rel_json_file}" "missing-asset.zip" RESULT_VARIABLE rc)
-file(REMOVE "${rel_json_file}")
 if(rc EQUAL 0)
+  file(REMOVE "${rel_json_file}")
   message(FATAL_ERROR "nhub-cli parse-release should fail on missing asset")
+endif()
+
+# End-to-end inspect-release (api-url + parse-release + SHA256SUMS + file verification)
+set(ir_asset "${CMAKE_CURRENT_BINARY_DIR}/nflow-linux-x86_64.tar.gz")
+file(WRITE "${ir_asset}" "nhub-inspect-release-ok")
+file(SHA256 "${ir_asset}" ir_hex)
+set(ir_sums "${CMAKE_CURRENT_BINARY_DIR}/nhub_ir_SHA256SUMS.txt")
+file(WRITE "${ir_sums}" "${ir_hex}  nflow-linux-x86_64.tar.gz\n")
+execute_process(
+  COMMAND "${PROG}" inspect-release nflow "${rel_json_file}" "nflow-linux-x86_64.tar.gz" "${ir_sums}" "${ir_asset}"
+  RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "api_url=https://api\\.github\\.com/repos/N2FlowJS/nflow/releases/tags/v2\\.4\\.34"
+   OR NOT out MATCHES "status=verified" OR NOT out MATCHES "expected_sha256=${ir_hex}")
+  file(REMOVE "${rel_json_file}" "${ir_asset}" "${ir_sums}")
+  message(FATAL_ERROR "nhub-cli inspect-release verify failed (${rc}): ${out} ${err}")
+endif()
+
+file(WRITE "${ir_asset}" "nhub-inspect-release-tampered")
+execute_process(
+  COMMAND "${PROG}" inspect-release nflow "${rel_json_file}" "nflow-linux-x86_64.tar.gz" "${ir_sums}" "${ir_asset}"
+  RESULT_VARIABLE rc OUTPUT_VARIABLE out
+)
+if(rc EQUAL 0 OR NOT out MATCHES "status=mismatch")
+  file(REMOVE "${rel_json_file}" "${ir_asset}" "${ir_sums}")
+  message(FATAL_ERROR "nhub-cli inspect-release should fail with status=mismatch (${rc}): ${out}")
+endif()
+
+execute_process(
+  COMMAND "${PROG}" inspect-release ../evil "${rel_json_file}" "nflow-linux-x86_64.tar.gz" "${ir_sums}" "${ir_asset}"
+  RESULT_VARIABLE rc
+)
+file(REMOVE "${rel_json_file}" "${ir_asset}" "${ir_sums}")
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli inspect-release should reject invalid repo")
 endif()
 
 file(REMOVE "${sample_file}" "${sums_file}")

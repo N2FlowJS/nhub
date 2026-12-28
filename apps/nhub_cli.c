@@ -21,6 +21,8 @@ static void print_usage(void) {
   printf("  nhub-cli api-url <app|repo> [tag]          Build GitHub Releases API URL\n");
   printf("  nhub-cli parse-release <release.json> <asset>\n");
   printf("                                             Extract release tag & verified asset URLs\n");
+  printf("  nhub-cli inspect-release <app|repo> <release.json> <asset> <SHA256SUMS> <file>\n");
+  printf("                                             Dry-run release metadata + SHA-256 verification\n");
   printf("  nhub-cli --version                         Print version\n");
 }
 
@@ -254,6 +256,66 @@ int main(int argc, char **argv) {
     }
     nhub_registry_free(&reg);
     return 0;
+  }
+
+  if (argc == 7 && strcmp(argv[1], "inspect-release") == 0) {
+    const nhub_app_entry_t *app = nhub_find_app(argv[2]);
+    const char *repo = app ? app->repo : argv[2];
+    const char *json_path = argv[3];
+    const char *asset = argv[4];
+    const char *sums_path = argv[5];
+    const char *file_path = argv[6];
+
+    if (!nhub_valid_repo(repo) || !nhub_valid_asset_name(asset)) {
+      fprintf(stderr, "Invalid repo or asset name\n");
+      return 1;
+    }
+    char *json_text = read_small_text_file(json_path);
+    if (!json_text) {
+      fprintf(stderr, "Failed to read release JSON: %s\n", json_path);
+      return 1;
+    }
+    nhub_release_info_t info;
+    bool parsed = nhub_parse_release_json(json_text, asset, &info);
+    free(json_text);
+    if (!parsed) {
+      fprintf(stderr, "Invalid release JSON or asset not found: %s\n", asset);
+      return 1;
+    }
+    char api_url[256];
+    if (!nhub_build_api_release_url(repo, info.tag_name, api_url, sizeof(api_url))) {
+      fprintf(stderr, "Failed to build API URL for %s %s\n", repo, info.tag_name);
+      return 1;
+    }
+    char *sums_text = read_small_text_file(sums_path);
+    if (!sums_text) {
+      fprintf(stderr, "Failed to read SHA256SUMS file: %s\n", sums_path);
+      return 1;
+    }
+    char expected_hex[65];
+    bool found_sum = nhub_lookup_sha256sums(sums_text, asset, expected_hex);
+    free(sums_text);
+    if (!found_sum) {
+      fprintf(stderr, "Asset checksum not found in %s: %s\n", sums_path, asset);
+      return 1;
+    }
+    char actual_hex[65];
+    if (!nhub_sha256_file(file_path, actual_hex)) {
+      fprintf(stderr, "Failed to hash file: %s\n", file_path);
+      return 1;
+    }
+    bool verified = nhub_verify_file_sha256(file_path, expected_hex);
+    printf("repo=%s\n", repo);
+    printf("api_url=%s\n", api_url);
+    printf("tag=%s\n", info.tag_name);
+    printf("asset=%s\n", asset);
+    printf("asset_size=%llu\n", (unsigned long long)info.asset_size);
+    printf("download=%s\n", info.download_url);
+    printf("checksums=%s\n", info.checksums_url);
+    printf("expected_sha256=%s\n", expected_hex);
+    printf("actual_sha256=%s\n", actual_hex);
+    printf("status=%s\n", verified ? "verified" : "mismatch");
+    return verified ? 0 : 1;
   }
 
   print_usage();
