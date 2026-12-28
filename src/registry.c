@@ -1,5 +1,6 @@
 #include "nhub.h"
 #include "json_min.h"
+#include "semver_internal.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -207,7 +208,8 @@ bool nhub_registry_parse(const char *json_text, nhub_registry_t *out_reg) {
             return false;
           }
           for (size_t i = 0U; i < out_reg->app_count; i++) {
-            if (strcmp(out_reg->apps[i].id, slot->id) == 0) {
+            if (strcmp(out_reg->apps[i].id, slot->id) == 0 ||
+                out_reg->apps[i].default_port == slot->default_port) {
               nhub_registry_free(out_reg);
               return false;
             }
@@ -323,25 +325,12 @@ void nhub_registry_free(nhub_registry_t *reg) {
   memset(reg, 0, sizeof(*reg));
 }
 
-static bool valid_semver_input(const char *s) {
-  if (!s) {
-    return false;
-  }
-  while (*s == ' ' || *s == '\t') {
-    s++;
-  }
-  if (*s == 'v' || *s == 'V') {
-    s++;
-  }
-  return isdigit((unsigned char)*s) != 0;
-}
-
 bool nhub_check_update(const char *app_id, const char *current, const char *latest, nhub_update_status_t *out_status) {
   if (!out_status) {
     return false;
   }
   memset(out_status, 0, sizeof(*out_status));
-  if (!app_id || !valid_semver_input(current) || !valid_semver_input(latest)) {
+  if (!app_id || !nhub_semver_is_valid(current) || !nhub_semver_is_valid(latest)) {
     return false;
   }
   const nhub_app_entry_t *app = nhub_find_app(app_id);

@@ -288,6 +288,10 @@ static int test_registry_loader_and_validation(void) {
       "{\"organization\":\"N2FlowJS\",\"apps\":["
       "{\"id\":\"dup\",\"repo\":\"N2FlowJS/a\",\"default_port\":80},"
       "{\"id\":\"dup\",\"repo\":\"N2FlowJS/b\",\"default_port\":81}]}", &reg));
+  CHECK(!nhub_registry_parse(
+      "{\"organization\":\"N2FlowJS\",\"apps\":["
+      "{\"id\":\"appa\",\"repo\":\"N2FlowJS/a\",\"default_port\":8080},"
+      "{\"id\":\"appb\",\"repo\":\"N2FlowJS/b\",\"default_port\":8080}]}", &reg));
   CHECK(!nhub_registry_load_file("nonexistent_registry_xyz.json", &reg));
   CHECK(!nhub_registry_load_file(NHUB_SOURCE_DIR "/registry", &reg));
   return 0;
@@ -315,6 +319,15 @@ static int test_update_check_and_installed_bins(void) {
   CHECK(!nhub_check_update("nbase", "not-a-semver", "2.0.0", &st));
   CHECK(!nhub_check_update("nbase", "1.0.0", "v", &st));
   CHECK(!nhub_check_update("nbase", "", "1.0.0", &st));
+  CHECK(!nhub_check_update("nbase", "1.0.0abc", "2.0.0", &st));
+  CHECK(!nhub_check_update("nbase", "1.2.3.4", "2.0.0", &st));
+  CHECK(!nhub_check_update("nbase", "1.2.", "2.0.0", &st));
+  CHECK(!nhub_check_update("nbase", "1.0.0-", "2.0.0", &st));
+  CHECK(!nhub_check_update("nbase", "1.0.0+", "2.0.0", &st));
+  CHECK(!nhub_check_update("nbase", "1.0.0-alpha..1", "2.0.0", &st));
+  CHECK(!nhub_check_update("nbase", "9999999999.0.0", "2.0.0", &st));
+  CHECK(nhub_check_update("nbase", " 1.2.3-rc.1+build.2 ", "2.0.0", &st));
+  CHECK(st.update_available == true && st.semver_cmp < 0);
 
   nhub_registry_app_t app;
   memset(&app, 0, sizeof(app));

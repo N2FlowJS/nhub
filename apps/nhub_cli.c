@@ -5,6 +5,7 @@
 #include "nhub.h"
 #include "../src/app_probe.h"
 #include "../src/port_probe.h"
+#include "../src/semver_internal.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -156,19 +157,6 @@ static char *read_small_text_file(const char *path) {
   }
   buf[nr] = '\0';
   return buf;
-}
-
-static bool cli_valid_semver(const char *s) {
-  if (!s) {
-    return false;
-  }
-  while (*s == ' ' || *s == '\t') {
-    s++;
-  }
-  if (*s == 'v' || *s == 'V') {
-    s++;
-  }
-  return isdigit((unsigned char)*s) != 0;
 }
 
 static bool cli_extract_flags(
@@ -365,6 +353,10 @@ int main(int argc, char **argv) {
   if ((argc == 4 || (argc == 5 && strcmp(argv[4], "--json") == 0)) &&
       strcmp(argv[1], "cmp") == 0) {
     const bool json_mode = (argc == 5);
+    if (!nhub_semver_is_valid(argv[2]) || !nhub_semver_is_valid(argv[3])) {
+      fprintf(stderr, "Invalid semver argument\n");
+      return 1;
+    }
     int c = nhub_cmp_semver(argv[2], argv[3]);
     if (json_mode) {
       fputs("{\"a\":", stdout);
@@ -625,7 +617,7 @@ int main(int argc, char **argv) {
       fprintf(stderr, "Usage: nhub-cli check <app> <cur> --latest <ver> [--registry <apps.json>] [--json]\n");
       return 1;
     }
-    if (!cli_valid_semver(pargv[1]) || !cli_valid_semver(latest_ver)) {
+    if (!nhub_semver_is_valid(pargv[1]) || !nhub_semver_is_valid(latest_ver)) {
       fprintf(stderr, "Invalid semver argument\n");
       return 1;
     }

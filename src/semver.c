@@ -1,15 +1,39 @@
 #include "nhub.h"
+#include "semver_internal.h"
 
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 
-static void parse_semver(const char *s, long out[3], const char **out_pre, size_t *out_pre_len) {
+static bool parse_semver_idents(const char **ps, bool stop_at_plus) {
+  const char *s = *ps;
+  bool need_ident = true;
+  while (*s != '\0' && *s != ' ' && *s != '\t' && !(stop_at_plus && *s == '+')) {
+    if (*s == '.') {
+      if (need_ident) {
+        return false;
+      }
+      need_ident = true;
+    } else if (isalnum((unsigned char)*s) || *s == '-') {
+      need_ident = false;
+    } else {
+      return false;
+    }
+    s++;
+  }
+  if (need_ident) {
+    return false;
+  }
+  *ps = s;
+  return true;
+}
+
+static bool parse_semver_strict(const char *s, long out[3], const char **out_pre, size_t *out_pre_len) {
   out[0] = out[1] = out[2] = 0L;
   *out_pre = NULL;
   *out_pre_len = 0U;
   if (!s) {
-    return;
+    return false;
   }
   while (*s == ' ' || *s == '\t') {
     s++;
@@ -17,14 +41,23 @@ static void parse_semver(const char *s, long out[3], const char **out_pre, size_
   if (*s == 'v' || *s == 'V') {
     s++;
   }
-  for (int i = 0; i < 3 && *s != '\0'; i++) {
+  for (int i = 0; i < 3; i++) {
     if (!isdigit((unsigned char)*s)) {
-      break;
+      return false;
     }
-    char *end = NULL;
-    out[i] = strtol(s, &end, 10);
-    s = end;
+    uint64_t val = 0U;
+    while (isdigit((unsigned char)*s)) {
+      val = val * (uint64_t)10U + (uint64_t)(unsigned char)(*s - '0');
+      if (val > (uint64_t)2147483647U) {
+        return false;
+      }
+      s++;
+    }
+    out[i] = (long)val;
     if (*s == '.') {
+      if (i == 2) {
+        return false;
+      }
       s++;
     } else {
       break;
@@ -33,14 +66,37 @@ static void parse_semver(const char *s, long out[3], const char **out_pre, size_
   if (*s == '-') {
     s++;
     const char *start = s;
-    while (*s != '\0' && *s != '+' && *s != ' ' && *s != '\t') {
-      s++;
+    if (!parse_semver_idents(&s, true)) {
+      return false;
     }
-    if (s > start) {
-      *out_pre = start;
-      *out_pre_len = (size_t)(s - start);
+    *out_pre = start;
+    *out_pre_len = (size_t)(s - start);
+  }
+  if (*s == '+') {
+    s++;
+    if (!parse_semver_idents(&s, false)) {
+      return false;
     }
   }
+  while (*s == ' ' || *s == '\t') {
+    s++;
+  }
+  return *s == '\0';
+}
+
+static void parse_semver(const char *s, long out[3], const char **out_pre, size_t *out_pre_len) {
+  if (!parse_semver_strict(s, out, out_pre, out_pre_len)) {
+    out[0] = out[1] = out[2] = 0L;
+    *out_pre = NULL;
+    *out_pre_len = 0U;
+  }
+}
+
+bool nhub_semver_is_valid(const char *s) {
+  long v[3];
+  const char *pre = NULL;
+  size_t pre_len = 0U;
+  return parse_semver_strict(s, v, &pre, &pre_len);
 }
 
 static bool ident_is_numeric(const char *s, size_t len) {
