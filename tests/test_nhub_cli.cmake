@@ -315,6 +315,25 @@ if(NOT rc EQUAL 0 OR NOT out MATCHES "api_url=https://api\\.github\\.com/repos/N
   message(FATAL_ERROR "nhub-cli inspect-release verify failed (${rc}): ${out} ${err}")
 endif()
 
+execute_process(
+  COMMAND "${PROG}" inspect-release nflow "${rel_json_file}" "nflow-linux-x86_64.tar.gz" "${ir_sums}" "${ir_asset}" --json
+  RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err
+)
+if(NOT rc EQUAL 0
+   OR NOT out MATCHES "\"repo\":\"N2FlowJS/nflow\""
+   OR NOT out MATCHES "\"api_url\":\"https://api\\.github\\.com/repos/N2FlowJS/nflow/releases/tags/v2\\.4\\.34\""
+   OR NOT out MATCHES "\"tag\":\"v2\\.4\\.34\""
+   OR NOT out MATCHES "\"asset\":\"nflow-linux-x86_64\\.tar\\.gz\""
+   OR NOT out MATCHES "\"asset_size\":4096"
+   OR NOT out MATCHES "\"download\":\"https://github\\.com/N2FlowJS/nflow/releases/download/v2\\.4\\.34/nflow-linux-x86_64\\.tar\\.gz\""
+   OR NOT out MATCHES "\"checksums\":\"https://github\\.com/N2FlowJS/nflow/releases/download/v2\\.4\\.34/SHA256SUMS\\.txt\""
+   OR NOT out MATCHES "\"expected_sha256\":\"${ir_hex}\""
+   OR NOT out MATCHES "\"actual_sha256\":\"${ir_hex}\""
+   OR NOT out MATCHES "\"status\":\"verified\"")
+  file(REMOVE "${rel_json_file}" "${ir_asset}" "${ir_sums}")
+  message(FATAL_ERROR "nhub-cli inspect-release --json verify failed (${rc}): ${out} ${err}")
+endif()
+
 file(WRITE "${ir_asset}" "nhub-inspect-release-tampered")
 execute_process(
   COMMAND "${PROG}" inspect-release nflow "${rel_json_file}" "nflow-linux-x86_64.tar.gz" "${ir_sums}" "${ir_asset}"
@@ -323,6 +342,24 @@ execute_process(
 if(rc EQUAL 0 OR NOT out MATCHES "status=mismatch")
   file(REMOVE "${rel_json_file}" "${ir_asset}" "${ir_sums}")
   message(FATAL_ERROR "nhub-cli inspect-release should fail with status=mismatch (${rc}): ${out}")
+endif()
+
+execute_process(
+  COMMAND "${PROG}" inspect-release nflow "${rel_json_file}" "nflow-linux-x86_64.tar.gz" "${ir_sums}" "${ir_asset}" --json
+  RESULT_VARIABLE rc OUTPUT_VARIABLE out
+)
+if(rc EQUAL 0 OR NOT out MATCHES "\"status\":\"mismatch\"" OR NOT out MATCHES "\"expected_sha256\":\"${ir_hex}\"")
+  file(REMOVE "${rel_json_file}" "${ir_asset}" "${ir_sums}")
+  message(FATAL_ERROR "nhub-cli inspect-release --json should fail with status=mismatch (${rc}): ${out}")
+endif()
+
+execute_process(
+  COMMAND "${PROG}" inspect-release nflow "${rel_json_file}" "nflow-linux-x86_64.tar.gz" "${ir_sums}" "${ir_asset}" --bad-flag
+  RESULT_VARIABLE rc
+)
+if(rc EQUAL 0)
+  file(REMOVE "${rel_json_file}" "${ir_asset}" "${ir_sums}")
+  message(FATAL_ERROR "nhub-cli inspect-release should reject invalid trailing flag")
 endif()
 
 execute_process(

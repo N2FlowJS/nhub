@@ -21,7 +21,7 @@ static void print_usage(void) {
   printf("  nhub-cli api-url <app|repo> [tag]          Build GitHub Releases API URL\n");
   printf("  nhub-cli parse-release <release.json> <asset>\n");
   printf("                                             Extract release tag & verified asset URLs\n");
-  printf("  nhub-cli inspect-release <app|repo> <release.json> <asset> <SHA256SUMS> <file>\n");
+  printf("  nhub-cli inspect-release <app|repo> <release.json> <asset> <SHA256SUMS> <file> [--json]\n");
   printf("                                             Dry-run release metadata + SHA-256 verification\n");
   printf("  nhub-cli --version                         Print version\n");
 }
@@ -49,6 +49,46 @@ static const char *path_basename(const char *path) {
     sep = bslash;
   }
   return sep ? (sep + 1) : path;
+}
+
+static void json_escape_print(const char *s) {
+  putchar('"');
+  if (s) {
+    for (const unsigned char *p = (const unsigned char *)s; *p != '\0'; p++) {
+      unsigned char c = *p;
+      switch (c) {
+        case '"':
+          fputs("\\\"", stdout);
+          break;
+        case '\\':
+          fputs("\\\\", stdout);
+          break;
+        case '\b':
+          fputs("\\b", stdout);
+          break;
+        case '\f':
+          fputs("\\f", stdout);
+          break;
+        case '\n':
+          fputs("\\n", stdout);
+          break;
+        case '\r':
+          fputs("\\r", stdout);
+          break;
+        case '\t':
+          fputs("\\t", stdout);
+          break;
+        default:
+          if (c < 0x20U) {
+            printf("\\u%04x", (unsigned int)c);
+          } else {
+            putchar((int)c);
+          }
+          break;
+      }
+    }
+  }
+  putchar('"');
 }
 
 static char *read_small_text_file(const char *path) {
@@ -258,7 +298,9 @@ int main(int argc, char **argv) {
     return 0;
   }
 
-  if (argc == 7 && strcmp(argv[1], "inspect-release") == 0) {
+  if ((argc == 7 || (argc == 8 && strcmp(argv[7], "--json") == 0)) &&
+      strcmp(argv[1], "inspect-release") == 0) {
+    const bool json_mode = (argc == 8);
     const nhub_app_entry_t *app = nhub_find_app(argv[2]);
     const char *repo = app ? app->repo : argv[2];
     const char *json_path = argv[3];
@@ -305,16 +347,38 @@ int main(int argc, char **argv) {
       return 1;
     }
     bool verified = nhub_verify_file_sha256(file_path, expected_hex);
-    printf("repo=%s\n", repo);
-    printf("api_url=%s\n", api_url);
-    printf("tag=%s\n", info.tag_name);
-    printf("asset=%s\n", asset);
-    printf("asset_size=%llu\n", (unsigned long long)info.asset_size);
-    printf("download=%s\n", info.download_url);
-    printf("checksums=%s\n", info.checksums_url);
-    printf("expected_sha256=%s\n", expected_hex);
-    printf("actual_sha256=%s\n", actual_hex);
-    printf("status=%s\n", verified ? "verified" : "mismatch");
+    if (json_mode) {
+      fputs("{\"repo\":", stdout);
+      json_escape_print(repo);
+      fputs(",\"api_url\":", stdout);
+      json_escape_print(api_url);
+      fputs(",\"tag\":", stdout);
+      json_escape_print(info.tag_name);
+      fputs(",\"asset\":", stdout);
+      json_escape_print(asset);
+      printf(",\"asset_size\":%llu,\"download\":", (unsigned long long)info.asset_size);
+      json_escape_print(info.download_url);
+      fputs(",\"checksums\":", stdout);
+      json_escape_print(info.checksums_url);
+      fputs(",\"expected_sha256\":", stdout);
+      json_escape_print(expected_hex);
+      fputs(",\"actual_sha256\":", stdout);
+      json_escape_print(actual_hex);
+      fputs(",\"status\":", stdout);
+      json_escape_print(verified ? "verified" : "mismatch");
+      fputs("}\n", stdout);
+    } else {
+      printf("repo=%s\n", repo);
+      printf("api_url=%s\n", api_url);
+      printf("tag=%s\n", info.tag_name);
+      printf("asset=%s\n", asset);
+      printf("asset_size=%llu\n", (unsigned long long)info.asset_size);
+      printf("download=%s\n", info.download_url);
+      printf("checksums=%s\n", info.checksums_url);
+      printf("expected_sha256=%s\n", expected_hex);
+      printf("actual_sha256=%s\n", actual_hex);
+      printf("status=%s\n", verified ? "verified" : "mismatch");
+    }
     return verified ? 0 : 1;
   }
 
