@@ -72,13 +72,22 @@ bool nhub_valid_github_url(const char *url) {
     return false;
   }
   size_t len = strlen(url);
-  if (len > 512U) {
+  if (len > 512U || strstr(url, "..") != NULL) {
     return false;
   }
-  if (strncmp(url, "https://github.com/", 19U) != 0 &&
-      strncmp(url, "https://objects.githubusercontent.com/", 38U) != 0 &&
-      strncmp(url, "https://release-assets.githubusercontent.com/", 45U) != 0 &&
-      strncmp(url, "https://api.github.com/", 23U) != 0) {
+  size_t origin_len = 0U;
+  if (strncmp(url, "https://github.com/", 19U) == 0) {
+    origin_len = 19U;
+  } else if (strncmp(url, "https://objects.githubusercontent.com/", 38U) == 0) {
+    origin_len = 38U;
+  } else if (strncmp(url, "https://release-assets.githubusercontent.com/", 45U) == 0) {
+    origin_len = 45U;
+  } else if (strncmp(url, "https://api.github.com/", 23U) == 0) {
+    origin_len = 23U;
+  } else {
+    return false;
+  }
+  if (url[origin_len] == '\0') {
     return false;
   }
   for (const char *p = url; *p != '\0'; p++) {

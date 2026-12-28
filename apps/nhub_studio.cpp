@@ -525,12 +525,12 @@ namespace {
 
 constexpr int ID_BTN_THEME = 101;
 constexpr int ID_BTN_RELOAD = 102;
+constexpr int ID_BTN_OPEN_RELEASE = 103;
 constexpr int ID_BTN_BASE = 200;
 
 struct WinState {
   bool dark = false;
-  std::string registry_path = "registry/apps.json";
-  std::string bin_dir = ".";
+  HubCliOptions opts;
   HubSnapshot snap;
   ReleaseViewState release;
 #ifdef NHUB_HAS_NUI
@@ -538,6 +538,7 @@ struct WinState {
 #endif
   HWND btn_reload = nullptr;
   HWND btn_theme = nullptr;
+  HWND btn_open_release = nullptr;
   std::vector<HWND> btn_releases;
 };
 
@@ -561,6 +562,9 @@ void layout_win_controls(HWND hwnd) {
     }
     y += 92;
   }
+  if (g_win.btn_open_release) {
+    MoveWindow(g_win.btn_open_release, w - 146, y + 20, 110, 28, TRUE);
+  }
 }
 
 void rebuild_release_buttons(HWND hwnd) {
@@ -568,6 +572,10 @@ void rebuild_release_buttons(HWND hwnd) {
     if (b) DestroyWindow(b);
   }
   g_win.btn_releases.clear();
+  if (g_win.btn_open_release) {
+    DestroyWindow(g_win.btn_open_release);
+    g_win.btn_open_release = nullptr;
+  }
   RECT rc;
   GetClientRect(hwnd, &rc);
   int w = rc.right - rc.left;
@@ -580,6 +588,13 @@ void rebuild_release_buttons(HWND hwnd) {
                            nullptr, nullptr);
     g_win.btn_releases.push_back(b);
     y += 92;
+  }
+  if (g_win.release.active && !g_win.release.html_url.empty()) {
+    g_win.btn_open_release = CreateWindowW(
+        L"BUTTON", L"Open Release", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        w - 146, y + 20, 110, 28, hwnd,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_OPEN_RELEASE)),
+        nullptr, nullptr);
   }
 }
 
@@ -662,7 +677,8 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     SelectObject(hdc, g_win.theme.font_mono);
     SetTextColor(hdc, g_win.release.status == "mismatch" || g_win.release.status == "error" ? RGB(200, 48, 48) : p.text);
     std::string rsum = format_release_summary(g_win.release);
-    RECT rrc = {36, y + 36, w - 36, y + 60};
+    int rright = (g_win.btn_open_release != nullptr && w > 220) ? (w - 160) : (w - 36);
+    RECT rrc = {36, y + 36, rright, y + 60};
     DrawTextA(hdc, rsum.c_str(), -1, &rrc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
   }
   SelectObject(hdc, oldf);
@@ -698,10 +714,17 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_COMMAND: {
       int id = LOWORD(wp);
       if (id == ID_BTN_RELOAD) {
-        g_win.snap = load_hub_snapshot(g_win.registry_path.c_str(), g_win.bin_dir.c_str());
+        g_win.snap = load_hub_snapshot(g_win.opts.registry_path.c_str(), g_win.opts.bin_dir.c_str());
+        g_win.release = load_release_view(g_win.opts);
         rebuild_release_buttons(hwnd);
         layout_win_controls(hwnd);
         InvalidateRect(hwnd, nullptr, TRUE);
+        return 0;
+      }
+      if (id == ID_BTN_OPEN_RELEASE && !g_win.release.html_url.empty()) {
+#ifdef NHUB_HAS_NUI
+        (void)nui::win32::open_url_safe(g_win.release.html_url.c_str());
+#endif
         return 0;
       }
       if (id == ID_BTN_THEME) {
@@ -761,10 +784,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
       return 0;
     }
   }
-  g_win.registry_path = opts.registry_path;
-  g_win.bin_dir = opts.bin_dir;
-  g_win.snap = load_hub_snapshot(g_win.registry_path.c_str(), g_win.bin_dir.c_str());
-  g_win.release = load_release_view(opts);
+  g_win.opts = opts;
+  g_win.snap = load_hub_snapshot(g_win.opts.registry_path.c_str(), g_win.opts.bin_dir.c_str());
+  g_win.release = load_release_view(g_win.opts);
   WNDCLASSW wc = {};
   wc.lpfnWndProc = hub_wndproc;
   wc.hInstance = hInst;
