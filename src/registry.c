@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 typedef struct json_cursor {
   const char *p;
@@ -483,12 +484,25 @@ void nhub_registry_free(nhub_registry_t *reg) {
   memset(reg, 0, sizeof(*reg));
 }
 
+static bool valid_semver_input(const char *s) {
+  if (!s) {
+    return false;
+  }
+  while (*s == ' ' || *s == '\t') {
+    s++;
+  }
+  if (*s == 'v' || *s == 'V') {
+    s++;
+  }
+  return isdigit((unsigned char)*s) != 0;
+}
+
 bool nhub_check_update(const char *app_id, const char *current, const char *latest, nhub_update_status_t *out_status) {
   if (!out_status) {
     return false;
   }
   memset(out_status, 0, sizeof(*out_status));
-  if (!app_id || !current || !latest) {
+  if (!app_id || !valid_semver_input(current) || !valid_semver_input(latest)) {
     return false;
   }
   const nhub_app_entry_t *app = nhub_find_app(app_id);
@@ -518,7 +532,7 @@ size_t nhub_count_installed_bins(const nhub_registry_app_t *app, const char *bin
   bool has_trailing_sep = (dir_len > 0U && (bin_dir[dir_len - 1U] == '/' || bin_dir[dir_len - 1U] == '\\'));
   for (size_t i = 0U; i < total; i++) {
     const char *bname = is_windows ? app->windows_bins[i] : app->linux_bins[i];
-    if (!bname || bname[0] == '\0') {
+    if (!nhub_valid_asset_name(bname)) {
       continue;
     }
     char full[512];
@@ -528,11 +542,17 @@ size_t nhub_count_installed_bins(const nhub_registry_app_t *app, const char *bin
     if (n <= 0 || (size_t)n >= sizeof(full)) {
       continue;
     }
-    FILE *fp = fopen(full, "rb");
-    if (fp) {
-      fclose(fp);
+#ifdef _WIN32
+    struct _stat sb;
+    if (_stat(full, &sb) == 0 && (sb.st_mode & _S_IFMT) == _S_IFREG) {
       found++;
     }
+#else
+    struct stat sb;
+    if (stat(full, &sb) == 0 && S_ISREG(sb.st_mode)) {
+      found++;
+    }
+#endif
   }
   return found;
 }

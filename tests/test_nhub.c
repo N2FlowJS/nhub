@@ -3,6 +3,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#define NHUB_MKDIR(p) _mkdir(p)
+#define NHUB_RMDIR(p) _rmdir(p)
+#else
+#include <unistd.h>
+#define NHUB_MKDIR(p) mkdir((p), 0700)
+#define NHUB_RMDIR(p) rmdir(p)
+#endif
 
 #define CHECK(cond)                                                          \
   do {                                                                       \
@@ -275,6 +285,9 @@ static int test_update_check_and_installed_bins(void) {
   CHECK(!nhub_check_update("", "1.0.0", "2.0.0", &st));
   CHECK(!nhub_check_update(NULL, "1.0.0", "2.0.0", &st));
   CHECK(!nhub_check_update("nbase", "1.0.0", "2.0.0", NULL));
+  CHECK(!nhub_check_update("nbase", "not-a-semver", "2.0.0", &st));
+  CHECK(!nhub_check_update("nbase", "1.0.0", "v", &st));
+  CHECK(!nhub_check_update("nbase", "", "1.0.0", &st));
 
   nhub_registry_app_t app;
   memset(&app, 0, sizeof(app));
@@ -300,6 +313,13 @@ static int test_update_check_and_installed_bins(void) {
   CHECK(nhub_count_installed_bins(&app, ".", true) == 1U);
   remove("nhub_probe_win.exe");
   CHECK(nhub_count_installed_bins(&app, ".", true) == 0U);
+
+  /* Directories matching binary names and traversal asset names must not count. */
+  CHECK(NHUB_MKDIR("nhub_probe_bin_a") == 0);
+  CHECK(nhub_count_installed_bins(&app, ".", false) == 0U);
+  CHECK(NHUB_RMDIR("nhub_probe_bin_a") == 0);
+  snprintf(app.linux_bins[0], sizeof(app.linux_bins[0]), "../nhub_probe_win.exe");
+  CHECK(nhub_count_installed_bins(&app, ".", false) == 0U);
   return 0;
 }
 
