@@ -10,7 +10,7 @@ static void print_usage(void) {
   printf("Usage:\n");
   printf("  nhub-cli list [--json]                     List managed N2FlowJS apps\n");
   printf("  nhub-cli info <app-id> [--json]            Show details for a managed app\n");
-  printf("  nhub-cli registry [apps.json]              Load & validate JSON app registry\n");
+  printf("  nhub-cli registry [apps.json] [--json]     Load & validate JSON app registry\n");
   printf("  nhub-cli check <app> <cur> --latest <ver> [--json]\n");
   printf("                                             Check if update is available for app\n");
   printf("  nhub-cli status <apps.json> <bin-dir> [--json]\n");
@@ -18,7 +18,7 @@ static void print_usage(void) {
   printf("  nhub-cli cmp <a> <b>                       Compare two semver strings\n");
   printf("  nhub-cli sha256 <file>                     Compute SHA-256 digest of a file\n");
   printf("  nhub-cli verify <file> <hex|SHA256SUMS>    Verify file against hex or SHA256SUMS.txt\n");
-  printf("  nhub-cli release-urls <app|repo> <tag> <asset>\n");
+  printf("  nhub-cli release-urls <app|repo> <tag> <asset> [--json]\n");
   printf("                                             Build validated GitHub Release URLs\n");
   printf("  nhub-cli api-url <app|repo> [tag]          Build GitHub Releases API URL\n");
   printf("  nhub-cli parse-release <release.json> <asset> [--json]\n");
@@ -279,7 +279,9 @@ int main(int argc, char **argv) {
     }
     return 0;
   }
-  if (argc == 5 && strcmp(argv[1], "release-urls") == 0) {
+  if ((argc == 5 || (argc == 6 && strcmp(argv[5], "--json") == 0)) &&
+      strcmp(argv[1], "release-urls") == 0) {
+    const bool json_mode = (argc == 6);
     const char *repo = argv[2];
     const nhub_app_entry_t *app = nhub_find_app(argv[2]);
     if (app) {
@@ -290,26 +292,80 @@ int main(int argc, char **argv) {
       fprintf(stderr, "Invalid release parameters\n");
       return 1;
     }
-    printf("release=%s\ndownload=%s\nchecksums=%s\n", rel, dl, sums);
+    if (json_mode) {
+      printf("{\"repo\":");
+      json_escape_print(repo);
+      printf(",\"tag\":");
+      json_escape_print(argv[3]);
+      printf(",\"asset\":");
+      json_escape_print(argv[4]);
+      printf(",\"release\":");
+      json_escape_print(rel);
+      printf(",\"download\":");
+      json_escape_print(dl);
+      printf(",\"checksums\":");
+      json_escape_print(sums);
+      printf("}\n");
+    } else {
+      printf("release=%s\ndownload=%s\nchecksums=%s\n", rel, dl, sums);
+    }
     return 0;
   }
-  if (argc >= 2 && argc <= 3 && strcmp(argv[1], "registry") == 0) {
-    const char *path = (argc == 3) ? argv[2] : "registry/apps.json";
+  if (argc >= 2 && argc <= 4 && strcmp(argv[1], "registry") == 0) {
+    bool json_mode = false;
+    const char *path = "registry/apps.json";
+    if (argc == 3) {
+      if (strcmp(argv[2], "--json") == 0) {
+        json_mode = true;
+      } else if (argv[2][0] == '-') {
+        fprintf(stderr, "Unknown option: %s\n", argv[2]);
+        return 1;
+      } else {
+        path = argv[2];
+      }
+    } else if (argc == 4) {
+      if (strcmp(argv[3], "--json") != 0 || argv[2][0] == '-') {
+        fprintf(stderr, "Invalid registry arguments\n");
+        return 1;
+      }
+      path = argv[2];
+      json_mode = true;
+    }
     nhub_registry_t reg;
     if (!nhub_registry_load_file(path, &reg)) {
       fprintf(stderr, "Failed to load or validate registry: %s\n", path);
       return 1;
     }
-    printf("organization=%s\napps=%llu\n", reg.organization, (unsigned long long)reg.app_count);
-    for (size_t i = 0U; i < reg.app_count; i++) {
-      const nhub_registry_app_t *a = &reg.apps[i];
-      printf("%-8s  %-16s  :%-5u  linux=%llu  windows=%llu  %s\n",
-             a->id,
-             a->repo,
-             (unsigned int)a->default_port,
-             (unsigned long long)a->linux_bin_count,
-             (unsigned long long)a->windows_bin_count,
-             a->description);
+    if (json_mode) {
+      printf("{\"organization\":");
+      json_escape_print(reg.organization);
+      printf(",\"app_count\":%llu,\"apps\":[", (unsigned long long)reg.app_count);
+      for (size_t i = 0U; i < reg.app_count; i++) {
+        const nhub_registry_app_t *a = &reg.apps[i];
+        printf("%s{\"id\":", i == 0U ? "" : ",");
+        json_escape_print(a->id);
+        printf(",\"repo\":");
+        json_escape_print(a->repo);
+        printf(",\"default_port\":%u,\"linux_bins\":%llu,\"windows_bins\":%llu,\"description\":",
+               (unsigned int)a->default_port,
+               (unsigned long long)a->linux_bin_count,
+               (unsigned long long)a->windows_bin_count);
+        json_escape_print(a->description);
+        printf("}");
+      }
+      printf("]}\n");
+    } else {
+      printf("organization=%s\napps=%llu\n", reg.organization, (unsigned long long)reg.app_count);
+      for (size_t i = 0U; i < reg.app_count; i++) {
+        const nhub_registry_app_t *a = &reg.apps[i];
+        printf("%-8s  %-16s  :%-5u  linux=%llu  windows=%llu  %s\n",
+               a->id,
+               a->repo,
+               (unsigned int)a->default_port,
+               (unsigned long long)a->linux_bin_count,
+               (unsigned long long)a->windows_bin_count,
+               a->description);
+      }
     }
     nhub_registry_free(&reg);
     return 0;
