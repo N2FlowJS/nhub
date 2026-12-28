@@ -360,3 +360,58 @@ execute_process(
 if(NOT RC_DSUM EQUAL 0 OR NOT OUT_DSUM MATCHES "\"status\":\"error\"" OR NOT OUT_DSUM MATCHES "failed to read checksums file")
   message(FATAL_ERROR "Expected directory rejection for --checksums: ${OUT_DSUM}")
 endif()
+
+# Studio launcher discovery (studio_ready / studio_bin) & port_open JSON fields
+set(LAUNCH_BIN_DIR "${CMAKE_CURRENT_BINARY_DIR}/nhub_studio_launch_bins")
+file(REMOVE_RECURSE "${LAUNCH_BIN_DIR}")
+file(MAKE_DIRECTORY "${LAUNCH_BIN_DIR}")
+if(WIN32)
+  file(WRITE "${LAUNCH_BIN_DIR}/nbase-studio.exe" "")
+else()
+  file(WRITE "${LAUNCH_BIN_DIR}/nbase-studio" "")
+endif()
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --bin-dir "${LAUNCH_BIN_DIR}" --dump-status
+  RESULT_VARIABLE RC_ST
+  OUTPUT_VARIABLE OUT_ST
+  ERROR_VARIABLE ERR_ST
+)
+file(REMOVE_RECURSE "${LAUNCH_BIN_DIR}")
+if(NOT RC_ST EQUAL 0)
+  message(FATAL_ERROR "nhub-studio studio_ready check failed (${RC_ST}): ${ERR_ST}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON st_nbase_ready GET "${OUT_ST}" apps 0 studio_ready)
+  string(JSON st_nbase_bin GET "${OUT_ST}" apps 0 studio_bin)
+  string(JSON st_nflow_ready GET "${OUT_ST}" apps 1 studio_ready)
+  string(JSON st_nflow_bin GET "${OUT_ST}" apps 1 studio_bin)
+  if(NOT st_nbase_ready OR st_nflow_ready OR NOT st_nbase_bin MATCHES "^nbase-studio(\\.exe)?$" OR NOT st_nflow_bin STREQUAL "")
+    message(FATAL_ERROR "Unexpected studio discovery JSON: ${OUT_ST}")
+  endif()
+endif()
+
+# Live localhost port probe (port_open=true on listening socket, false on closed socket)
+find_program(NHUB_PY3 python3)
+if(NHUB_PY3 AND NOT WIN32)
+  set(PROBE_REG_FILE "${CMAKE_CURRENT_BINARY_DIR}/nhub_studio_probe_apps.json")
+  execute_process(
+    COMMAND "${NHUB_PY3}" -c
+      "import json,pathlib,socket,subprocess,sys; prog,reg=sys.argv[1],sys.argv[2]; s1=socket.socket(); s1.bind(('127.0.0.1',0)); s1.listen(1); p1=s1.getsockname()[1]; s2=socket.socket(); s2.bind(('127.0.0.1',0)); p2=s2.getsockname()[1]; s2.close(); pathlib.Path(reg).write_text(json.dumps({'organization':'N2FlowJS','apps':[{'id':'liveapp','repo':'N2FlowJS/nbase','default_port':p1},{'id':'downapp','repo':'N2FlowJS/nflow','default_port':p2}]})); r=subprocess.run([prog,'--registry',reg,'--dump-status'],check=True,capture_output=True,text=True); s1.close(); sys.stdout.write(r.stdout)"
+      "${PROG}" "${PROBE_REG_FILE}"
+    RESULT_VARIABLE RC_PROBE
+    OUTPUT_VARIABLE OUT_PROBE
+    ERROR_VARIABLE ERR_PROBE
+  )
+  file(REMOVE "${PROBE_REG_FILE}")
+  if(NOT RC_PROBE EQUAL 0)
+    message(FATAL_ERROR "nhub-studio port probe test failed (${RC_PROBE}): ${ERR_PROBE}")
+  endif()
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+    string(JSON pr_total GET "${OUT_PROBE}" total_running)
+    string(JSON pr_live GET "${OUT_PROBE}" apps 0 port_open)
+    string(JSON pr_down GET "${OUT_PROBE}" apps 1 port_open)
+    if(NOT pr_total EQUAL 1 OR NOT pr_live OR pr_down)
+      message(FATAL_ERROR "Unexpected port probe JSON: ${OUT_PROBE}")
+    endif()
+  endif()
+endif()

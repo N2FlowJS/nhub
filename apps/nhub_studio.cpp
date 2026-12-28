@@ -4,12 +4,21 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #ifdef NHUB_HAS_NUI
 #include "nui_win32.hpp"
 #endif
 #else
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <gtk/gtk.h>
+#include <netinet/in.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #ifdef NHUB_HAS_NUI
 #include "nui_gtk3.hpp"
@@ -30,12 +39,15 @@ struct AppViewItem {
   std::string id;
   std::string repo;
   unsigned short port = 0U;
+  bool port_open = false;
   size_t linux_bins = 0U;
   size_t win_bins = 0U;
   size_t installed_bins = 0U;
   size_t target_bins = 0U;
   std::vector<std::string> installed_names;
   std::vector<std::string> missing_names;
+  std::string studio_bin;
+  std::string studio_path;
   std::string description;
   std::string releases_url;
 };
@@ -51,16 +63,125 @@ bool is_regular_file_path(const std::string &full) {
 #endif
 }
 
-bool is_regular_file_in_dir(const std::string &dir, const char *name) {
-  if (dir.empty() || !name || name[0] == '\0') return false;
+std::string join_path_in_dir(const std::string &dir, const char *name) {
+  if (dir.empty() || !name || name[0] == '\0') return "";
 #ifdef _WIN32
   const char sep = '\\';
 #else
   const char sep = '/';
 #endif
   bool has_trailing = (dir.back() == '/' || dir.back() == '\\');
-  std::string full = has_trailing ? (dir + name) : (dir + sep + name);
+  return has_trailing ? (dir + name) : (dir + sep + name);
+}
+
+bool is_regular_file_in_dir(const std::string &dir, const char *name) {
+  std::string full = join_path_in_dir(dir, name);
   return is_regular_file_path(full);
+}
+
+bool is_localhost_port_open(unsigned short port) {
+  if (port == 0U) return false;
+#ifdef _WIN32
+  static bool wsa_ready = false;
+  if (!wsa_ready) {
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return false;
+    wsa_ready = true;
+  }
+  SOCKET fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (fd == INVALID_SOCKET) return false;
+  u_long nonblock = 1;
+  ioctlsocket(fd, FIONBIO, &nonblock);
+#else
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) return false;
+  int flags = fcntl(fd, F_GETFL, 0);
+  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) {
+    close(fd);
+    return false;
+  }
+#endif
+  struct sockaddr_in addr;
+  std::memset(&addr, 0, sizeof(addr));
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(port);
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+  bool ok = false;
+#ifdef _WIN32
+  int rc = connect(fd, reinterpret_cast<struct sockaddr *>(&addr), static_cast<int>(sizeof(addr)));
+  if (rc == 0) {
+    ok = true;
+  } else if (WSAGetLastError() == WSAEWOULDBLOCK) {
+    fd_set wfds;
+    FD_ZERO(&wfds);
+    FD_SET(fd, &wfds);
+    struct timeval tv;
+    tv.tv_sec = 0;
+    tv.tv_usec = 40000;
+    if (select(0, nullptr, &wfds, nullptr, &tv) > 0 && FD_ISSET(fd, &wfds)) {
+      int so_err = -1;
+      int slen = static_cast<int>(sizeof(so_err));
+      if (getsockopt(fd, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&so_err), &slen) == 0 && so_err == 0) {
+        ok = true;
+      }
+    }
+  }
+  closesocket(fd);
+#else
+  int rc = connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr));
+  if (rc == 0) {
+    ok = true;
+  } else if (errno == EINPROGRESS) {
+    fd_set wfds;
+    FD_ZERO(&wfds);
+    FD_SET(fd, &wfds);
+    struct timeval tv;
+    tv.tv_sec = 0;
+    tv.tv_usec = 40000;
+    if (select(fd + 1, nullptr, &wfds, nullptr, &tv) > 0 && FD_ISSET(fd, &wfds)) {
+      int so_err = -1;
+      socklen_t slen = sizeof(so_err);
+      if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &slen) == 0 && so_err == 0) {
+        ok = true;
+      }
+    }
+  }
+  close(fd);
+#endif
+  return ok;
+}
+
+bool launch_executable_detached(const std::string &exe_path) {
+  if (exe_path.empty() || !is_regular_file_path(exe_path)) return false;
+#ifdef _WIN32
+  STARTUPINFOA si;
+  std::memset(&si, 0, sizeof(si));
+  si.cb = static_cast<DWORD>(sizeof(si));
+  PROCESS_INFORMATION pi;
+  std::memset(&pi, 0, sizeof(pi));
+  if (!CreateProcessA(exe_path.c_str(), nullptr, nullptr, nullptr, FALSE,
+                      CREATE_NEW_PROCESS_GROUP, nullptr, nullptr, &si, &pi)) {
+    return false;
+  }
+  if (pi.hThread) CloseHandle(pi.hThread);
+  if (pi.hProcess) CloseHandle(pi.hProcess);
+  return true;
+#else
+  if (access(exe_path.c_str(), X_OK) != 0) return false;
+  pid_t pid = fork();
+  if (pid < 0) return false;
+  if (pid == 0) {
+    pid_t grand = fork();
+    if (grand < 0) _exit(127);
+    if (grand > 0) _exit(0);
+    execl(exe_path.c_str(), exe_path.c_str(), static_cast<char *>(nullptr));
+    _exit(127);
+  }
+  int status = 0;
+  (void)waitpid(pid, &status, 0);
+  return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+#endif
 }
 
 std::string executable_dir() {
@@ -140,6 +261,7 @@ struct HubSnapshot {
   std::string bin_dir = ".";
   size_t total_installed = 0U;
   size_t total_bins = 0U;
+  size_t total_running = 0U;
   std::vector<AppViewItem> apps;
 };
 
@@ -162,6 +284,7 @@ HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json",
       item.id = a->id;
       item.repo = a->repo;
       item.port = a->default_port;
+      item.port_open = is_localhost_port_open(item.port);
       item.linux_bins = a->linux_bin_count;
       item.win_bins = a->windows_bin_count;
       item.target_bins = is_windows ? a->windows_bin_count : a->linux_bin_count;
@@ -170,10 +293,15 @@ HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json",
         const char *bname = is_windows ? a->windows_bins[b] : a->linux_bins[b];
         if (is_regular_file_in_dir(snap.bin_dir, bname)) {
           item.installed_names.emplace_back(bname);
+          if (item.studio_bin.empty() && bname && std::strstr(bname, "-studio") != nullptr) {
+            item.studio_bin = bname;
+            item.studio_path = join_path_in_dir(snap.bin_dir, bname);
+          }
         } else {
           item.missing_names.emplace_back(bname);
         }
       }
+      if (item.port_open) snap.total_running++;
       item.description = a->description;
       item.releases_url = std::string("https://github.com/") + a->repo + "/releases";
       snap.total_installed += item.installed_bins;
@@ -191,6 +319,13 @@ HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json",
     item.id = builtin[i].id;
     item.repo = builtin[i].repo;
     item.port = builtin[i].default_port;
+    item.port_open = is_localhost_port_open(item.port);
+    if (item.port_open) snap.total_running++;
+    std::string fallback_studio = item.id + (is_windows ? "-studio.exe" : "-studio");
+    if (is_regular_file_in_dir(snap.bin_dir, fallback_studio.c_str())) {
+      item.studio_bin = fallback_studio;
+      item.studio_path = join_path_in_dir(snap.bin_dir, fallback_studio.c_str());
+    }
     item.description = builtin[i].summary;
     item.releases_url = std::string("https://github.com/") + builtin[i].repo + "/releases";
     snap.apps.push_back(item);
@@ -536,6 +671,10 @@ std::string json_escape(const std::string &s) {
 
 std::string format_app_detail(const AppViewItem &app) {
   std::string detail = app.description;
+  if (app.port > 0U) {
+    detail += "  [port :" + std::to_string(app.port) +
+              (app.port_open ? " ONLINE]" : " offline]");
+  }
   if (app.target_bins > 0U) {
     detail += "  [installed " + std::to_string(app.installed_bins) + "/" +
               std::to_string(app.target_bins) + "]";
@@ -568,24 +707,30 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
   std::string esc_bin = json_escape(snap.bin_dir);
   std::printf(
       "{\"organization\":\"%s\",\"source\":\"%s\",\"bin_dir\":\"%s\",\"app_count\":%llu,"
-      "\"total_installed\":%llu,\"total_bins\":%llu,\"apps\":[",
+      "\"total_installed\":%llu,\"total_bins\":%llu,\"total_running\":%llu,\"apps\":[",
       esc_org.c_str(),
       esc_src.c_str(),
       esc_bin.c_str(),
       static_cast<unsigned long long>(snap.apps.size()),
       static_cast<unsigned long long>(snap.total_installed),
-      static_cast<unsigned long long>(snap.total_bins));
+      static_cast<unsigned long long>(snap.total_bins),
+      static_cast<unsigned long long>(snap.total_running));
   for (size_t i = 0U; i < snap.apps.size(); i++) {
     const auto &a = snap.apps[i];
     std::string esc_id = json_escape(a.id);
     std::string esc_repo = json_escape(a.repo);
+    std::string esc_studio = json_escape(a.studio_bin);
     std::printf(
-        "%s{\"id\":\"%s\",\"repo\":\"%s\",\"port\":%u,"
+        "%s{\"id\":\"%s\",\"repo\":\"%s\",\"port\":%u,\"port_open\":%s,"
+        "\"studio_bin\":\"%s\",\"studio_ready\":%s,"
         "\"installed_bins\":%llu,\"target_bins\":%llu,\"missing_bins\":%llu,\"installed\":",
         i == 0U ? "" : ",",
         esc_id.c_str(),
         esc_repo.c_str(),
         static_cast<unsigned>(a.port),
+        a.port_open ? "true" : "false",
+        esc_studio.c_str(),
+        a.studio_bin.empty() ? "false" : "true",
         static_cast<unsigned long long>(a.installed_bins),
         static_cast<unsigned long long>(a.target_bins),
         static_cast<unsigned long long>(a.missing_names.size()));
@@ -636,6 +781,7 @@ constexpr int ID_BTN_THEME = 101;
 constexpr int ID_BTN_RELOAD = 102;
 constexpr int ID_BTN_OPEN_RELEASE = 103;
 constexpr int ID_BTN_BASE = 200;
+constexpr int ID_BTN_LAUNCH_BASE = 300;
 
 struct WinState {
   bool dark = false;
@@ -649,6 +795,7 @@ struct WinState {
   HWND btn_theme = nullptr;
   HWND btn_open_release = nullptr;
   std::vector<HWND> btn_releases;
+  std::vector<HWND> btn_launches;
 };
 
 static WinState g_win;
@@ -669,6 +816,9 @@ void layout_win_controls(HWND hwnd) {
     if (g_win.btn_releases[i]) {
       MoveWindow(g_win.btn_releases[i], w - 126, y + 24, 90, 28, TRUE);
     }
+    if (i < g_win.btn_launches.size() && g_win.btn_launches[i]) {
+      MoveWindow(g_win.btn_launches[i], w - 216, y + 24, 82, 28, TRUE);
+    }
     y += 92;
   }
   if (g_win.btn_open_release) {
@@ -681,6 +831,10 @@ void rebuild_release_buttons(HWND hwnd) {
     if (b) DestroyWindow(b);
   }
   g_win.btn_releases.clear();
+  for (HWND b : g_win.btn_launches) {
+    if (b) DestroyWindow(b);
+  }
+  g_win.btn_launches.clear();
   if (g_win.btn_open_release) {
     DestroyWindow(g_win.btn_open_release);
     g_win.btn_open_release = nullptr;
@@ -691,6 +845,14 @@ void rebuild_release_buttons(HWND hwnd) {
   if (w < 320) w = 320;
   int y = 160;
   for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
+    HWND lb = nullptr;
+    if (!g_win.snap.apps[i].studio_path.empty()) {
+      lb = CreateWindowW(L"BUTTON", L"Launch", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                         w - 216, y + 24, 82, 28, hwnd,
+                         reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_LAUNCH_BASE + static_cast<int>(i))),
+                         nullptr, nullptr);
+    }
+    g_win.btn_launches.push_back(lb);
     HWND b = CreateWindowW(L"BUTTON", L"Releases", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                            w - 126, y + 24, 90, 28, hwnd,
                            reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_BASE + static_cast<int>(i))),
@@ -736,16 +898,18 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     nui::win32::draw_badge(hdc, badge_rc, L"READY", g_win.theme.font_bold, p, true);
   }
 
-  /* 3-card KPI row matching GTK3 Studio */
+  /* 4-card KPI row matching GTK3 Studio */
   int inner_w = (w > 40) ? (w - 40) : 300;
   int gap = 12;
-  int card_w = (inner_w - 2 * gap) / 3;
+  int card_w = (inner_w - 3 * gap) / 4;
   std::string installed_str =
       std::to_string(g_win.snap.total_installed) + " / " + std::to_string(g_win.snap.total_bins);
+  std::string running_str =
+      std::to_string(g_win.snap.total_running) + " / " + std::to_string(g_win.snap.apps.size());
   std::string count_str = std::to_string(g_win.snap.apps.size());
-  const char *kpi_labels[3] = {"MANAGED APPS", "INSTALLED BINS", "REGISTRY SOURCE"};
-  const std::string kpi_vals[3] = {count_str, installed_str, g_win.snap.source};
-  for (int k = 0; k < 3; k++) {
+  const char *kpi_labels[4] = {"MANAGED APPS", "RUNNING SERVICES", "INSTALLED BINS", "REGISTRY SOURCE"};
+  const std::string kpi_vals[4] = {count_str, running_str, installed_str, g_win.snap.source};
+  for (int k = 0; k < 4; k++) {
     int x0 = 20 + k * (card_w + gap);
     RECT krc = {x0, 82, x0 + card_w, 144};
     nui::win32::draw_card(hdc, krc, p);
@@ -765,14 +929,17 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     SelectObject(hdc, g_win.theme.font_bold);
     SetTextColor(hdc, p.accent_text);
     std::string line1 = g_win.snap.apps[i].id + "  (" + g_win.snap.apps[i].repo + ")  :" +
-                        std::to_string(g_win.snap.apps[i].port) + "  [installed " +
+                        std::to_string(g_win.snap.apps[i].port) +
+                        (g_win.snap.apps[i].port_open ? " [ONLINE]" : " [offline]") +
+                        "  [installed " +
                         std::to_string(g_win.snap.apps[i].installed_bins) + "/" +
                         std::to_string(g_win.snap.apps[i].target_bins) + "]";
     TextOutA(hdc, 36, y + 14, line1.c_str(), static_cast<int>(line1.size()));
     SelectObject(hdc, g_win.theme.font_ui);
     SetTextColor(hdc, p.text);
     std::string detail = format_app_detail(g_win.snap.apps[i]);
-    int dright = (w > 190) ? (w - 140) : (w - 36);
+    int right_pad = g_win.snap.apps[i].studio_path.empty() ? 140 : 230;
+    int dright = (w > right_pad + 50) ? (w - right_pad) : (w - 36);
     RECT drc = {36, y + 38, dright, y + 66};
     DrawTextA(hdc, detail.c_str(), -1, &drc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
     y += 92;
@@ -852,6 +1019,12 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 #else
         (void)url;
 #endif
+        return 0;
+      }
+      if (id >= ID_BTN_LAUNCH_BASE &&
+          static_cast<size_t>(id - ID_BTN_LAUNCH_BASE) < g_win.snap.apps.size()) {
+        const std::string &exe = g_win.snap.apps[static_cast<size_t>(id - ID_BTN_LAUNCH_BASE)].studio_path;
+        (void)launch_executable_detached(exe);
         return 0;
       }
       break;
@@ -940,12 +1113,17 @@ struct GtkHubState {
   GtkWidget *theme_btn = nullptr;
   GtkWidget *apps_box = nullptr;
   GtkWidget *kpi_count = nullptr;
+  GtkWidget *kpi_running = nullptr;
   GtkWidget *kpi_source = nullptr;
   GtkWidget *kpi_installed = nullptr;
   GtkWidget *release_label = nullptr;
   HubSnapshot snap;
   ReleaseViewState release;
 };
+
+void free_g_string(gpointer data, GClosure *) {
+  g_free(data);
+}
 
 void on_open_releases(GtkButton *, gpointer data) {
   const char *url = static_cast<const char *>(data);
@@ -956,6 +1134,19 @@ void on_open_releases(GtkButton *, gpointer data) {
     (void)gtk_show_uri_on_window(nullptr, url, GDK_CURRENT_TIME, nullptr);
   }
 #endif
+}
+
+void on_open_release_state(GtkButton *, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st || st->release.html_url.empty()) return;
+  on_open_releases(nullptr, const_cast<char *>(st->release.html_url.c_str()));
+}
+
+void on_launch_app(GtkButton *, gpointer data) {
+  const char *exe = static_cast<const char *>(data);
+  if (exe && exe[0] != '\0') {
+    (void)launch_executable_detached(exe);
+  }
 }
 
 void on_toggle_theme(GtkButton *, gpointer data) {
@@ -975,9 +1166,12 @@ void populate_apps(GtkHubState *st) {
   g_list_free(children);
 
   std::string count_str = std::to_string(st->snap.apps.size());
+  std::string running_str =
+      std::to_string(st->snap.total_running) + " / " + std::to_string(st->snap.apps.size());
   std::string installed_str =
       std::to_string(st->snap.total_installed) + " / " + std::to_string(st->snap.total_bins);
   gtk_label_set_text(GTK_LABEL(st->kpi_count), count_str.c_str());
+  if (st->kpi_running) gtk_label_set_text(GTK_LABEL(st->kpi_running), running_str.c_str());
   gtk_label_set_text(GTK_LABEL(st->kpi_source), st->snap.source.c_str());
   gtk_label_set_text(GTK_LABEL(st->kpi_installed), installed_str.c_str());
 
@@ -991,7 +1185,7 @@ void populate_apps(GtkHubState *st) {
     gtk_widget_set_halign(h, GTK_ALIGN_START);
     gtk_box_pack_start(GTK_BOX(card), h, FALSE, FALSE, 0);
 #endif
-    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
     std::string detail = format_app_detail(app);
     GtkWidget *desc = gtk_label_new(detail.c_str());
     gtk_label_set_line_wrap(GTK_LABEL(desc), TRUE);
@@ -999,13 +1193,28 @@ void populate_apps(GtkHubState *st) {
     gtk_box_pack_start(GTK_BOX(row), desc, TRUE, TRUE, 0);
 
 #ifdef NHUB_HAS_NUI
+    std::string port_lbl = ":" + std::to_string(app.port) + (app.port_open ? " ONLINE" : " OFFLINE");
+    gtk_box_pack_start(GTK_BOX(row), nui::gtk3::make_badge(port_lbl.c_str(), app.port_open), FALSE, FALSE, 0);
     GtkWidget *btn = nui::gtk3::make_primary_button("Releases");
 #else
     GtkWidget *btn = gtk_button_new_with_label("Releases");
 #endif
-    g_signal_connect(btn, "clicked", G_CALLBACK(on_open_releases),
-                     const_cast<char *>(app.releases_url.c_str()));
+    g_signal_connect_data(btn, "clicked", G_CALLBACK(on_open_releases),
+                          g_strdup(app.releases_url.c_str()), free_g_string,
+                          static_cast<GConnectFlags>(0));
     gtk_box_pack_end(GTK_BOX(row), btn, FALSE, FALSE, 0);
+
+    if (!app.studio_path.empty()) {
+#ifdef NHUB_HAS_NUI
+      GtkWidget *lbtn = nui::gtk3::make_primary_button("Launch");
+#else
+      GtkWidget *lbtn = gtk_button_new_with_label("Launch");
+#endif
+      g_signal_connect_data(lbtn, "clicked", G_CALLBACK(on_launch_app),
+                            g_strdup(app.studio_path.c_str()), free_g_string,
+                            static_cast<GConnectFlags>(0));
+      gtk_box_pack_end(GTK_BOX(row), lbtn, FALSE, FALSE, 0);
+    }
 
     gtk_box_pack_start(GTK_BOX(card), row, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(st->apps_box), card, FALSE, FALSE, 0);
@@ -1097,14 +1306,16 @@ int main(int argc, char **argv) {
   gtk_box_set_homogeneous(GTK_BOX(kpi_row), TRUE);
 #ifdef NHUB_HAS_NUI
   gtk_box_pack_start(GTK_BOX(kpi_row), nui::gtk3::make_kpi_card("Managed Apps", "0", &st.kpi_count), TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(kpi_row), nui::gtk3::make_kpi_card("Running Services", "0 / 0", &st.kpi_running), TRUE, TRUE, 0);
   gtk_box_pack_start(GTK_BOX(kpi_row), nui::gtk3::make_kpi_card("Installed Bins", "0 / 0", &st.kpi_installed), TRUE, TRUE, 0);
   gtk_box_pack_start(GTK_BOX(kpi_row), nui::gtk3::make_kpi_card("Registry Source", "-", &st.kpi_source), TRUE, TRUE, 0);
-  gtk_box_pack_start(GTK_BOX(kpi_row), nui::gtk3::make_kpi_card("SHA-256 Engine", "FIPS 180-4"), TRUE, TRUE, 0);
 #else
   st.kpi_count = gtk_label_new("0");
+  st.kpi_running = gtk_label_new("0 / 0");
   st.kpi_installed = gtk_label_new("0 / 0");
   st.kpi_source = gtk_label_new("-");
   gtk_box_pack_start(GTK_BOX(kpi_row), st.kpi_count, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(kpi_row), st.kpi_running, TRUE, TRUE, 0);
   gtk_box_pack_start(GTK_BOX(kpi_row), st.kpi_installed, TRUE, TRUE, 0);
   gtk_box_pack_start(GTK_BOX(kpi_row), st.kpi_source, TRUE, TRUE, 0);
 #endif
@@ -1136,8 +1347,7 @@ int main(int argc, char **argv) {
 #else
       GtkWidget *rbtn = gtk_button_new_with_label("Open Release");
 #endif
-      g_signal_connect(rbtn, "clicked", G_CALLBACK(on_open_releases),
-                       const_cast<char *>(st.release.html_url.c_str()));
+      g_signal_connect(rbtn, "clicked", G_CALLBACK(on_open_release_state), &st);
       gtk_box_pack_end(GTK_BOX(rrow), rbtn, FALSE, FALSE, 0);
     }
     gtk_box_pack_start(GTK_BOX(rcard), rrow, FALSE, FALSE, 0);
