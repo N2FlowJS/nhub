@@ -10,6 +10,7 @@
 #endif
 #else
 #include <gtk/gtk.h>
+#include <unistd.h>
 #ifdef NHUB_HAS_NUI
 #include "nui_gtk3.hpp"
 #endif
@@ -38,6 +39,17 @@ struct AppViewItem {
   std::string releases_url;
 };
 
+bool is_regular_file_path(const std::string &full) {
+  if (full.empty()) return false;
+#ifdef _WIN32
+  struct _stat sb;
+  return (_stat(full.c_str(), &sb) == 0) && ((sb.st_mode & _S_IFMT) == _S_IFREG);
+#else
+  struct stat sb;
+  return (stat(full.c_str(), &sb) == 0) && S_ISREG(sb.st_mode);
+#endif
+}
+
 bool is_regular_file_in_dir(const std::string &dir, const char *name) {
   if (dir.empty() || !name || name[0] == '\0') return false;
 #ifdef _WIN32
@@ -47,13 +59,61 @@ bool is_regular_file_in_dir(const std::string &dir, const char *name) {
 #endif
   bool has_trailing = (dir.back() == '/' || dir.back() == '\\');
   std::string full = has_trailing ? (dir + name) : (dir + sep + name);
+  return is_regular_file_path(full);
+}
+
+std::string executable_dir() {
 #ifdef _WIN32
-  struct _stat sb;
-  return (_stat(full.c_str(), &sb) == 0) && ((sb.st_mode & _S_IFMT) == _S_IFREG);
+  char buf[1024] = {0};
+  DWORD n = GetModuleFileNameA(nullptr, buf, static_cast<DWORD>(sizeof(buf) - 1U));
+  if (n > 0 && n < sizeof(buf)) {
+    std::string p(buf, n);
+    size_t pos = p.find_last_of("\\/");
+    if (pos != std::string::npos) return p.substr(0U, pos);
+  }
 #else
-  struct stat sb;
-  return (stat(full.c_str(), &sb) == 0) && S_ISREG(sb.st_mode);
+  char buf[1024] = {0};
+  ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1U);
+  if (n > 0) {
+    buf[n] = '\0';
+    std::string p(buf);
+    size_t pos = p.find_last_of('/');
+    if (pos != std::string::npos) return p.substr(0U, pos);
+  }
 #endif
+  return "";
+}
+
+std::string resolve_default_registry_path() {
+  if (is_regular_file_path("registry/apps.json")) {
+    return "registry/apps.json";
+  }
+  std::string exe_dir = executable_dir();
+#ifdef _WIN32
+  std::vector<std::string> candidates;
+  if (!exe_dir.empty()) {
+    candidates.push_back(exe_dir + "\\..\\share\\nhub\\apps.json");
+    candidates.push_back(exe_dir + "\\registry\\apps.json");
+  }
+  const char *local_app = std::getenv("LOCALAPPDATA");
+  if (local_app && local_app[0] != '\0') {
+    candidates.push_back(std::string(local_app) + "\\nhub\\share\\nhub\\apps.json");
+  }
+#else
+  std::vector<std::string> candidates;
+  if (!exe_dir.empty()) {
+    candidates.push_back(exe_dir + "/../share/nhub/apps.json");
+    candidates.push_back(exe_dir + "/registry/apps.json");
+  }
+  candidates.emplace_back("/usr/local/share/nhub/apps.json");
+  candidates.emplace_back("/usr/share/nhub/apps.json");
+#endif
+  for (const std::string &cand : candidates) {
+    if (is_regular_file_path(cand)) {
+      return cand;
+    }
+  }
+  return "registry/apps.json";
 }
 
 std::string join_names(const std::vector<std::string> &items) {
@@ -136,6 +196,7 @@ struct HubCliOptions {
   std::string asset_name;
   std::string checksums_path;
   std::string verify_file_path;
+  bool custom_registry = false;
   bool dump_status = false;
   bool show_help = false;
   bool show_version = false;
@@ -325,6 +386,7 @@ bool parse_hub_args(int argc, char **argv, HubCliOptions *opts) {
         return false;
       }
       opts->registry_path = val;
+      opts->custom_registry = true;
       got_positional_registry = true;
     } else if (std::strcmp(arg, "--release-json") == 0) {
       if (i + 1 >= argc) {
@@ -379,11 +441,15 @@ bool parse_hub_args(int argc, char **argv, HubCliOptions *opts) {
         return false;
       }
       opts->registry_path = arg;
+      opts->custom_registry = true;
       got_positional_registry = true;
     } else {
       std::fprintf(stderr, "Unexpected argument: %s\n", arg);
       return false;
     }
+  }
+  if (!opts->custom_registry) {
+    opts->registry_path = resolve_default_registry_path();
   }
   return true;
 }
@@ -774,15 +840,17 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     if (!parse_hub_args(__argc, __argv, &opts)) {
       return 1;
     }
-    if (opts.show_help || opts.show_version) {
-      return 0;
-    }
-    if (opts.dump_status) {
-      HubSnapshot snap = load_hub_snapshot(opts.registry_path.c_str(), opts.bin_dir.c_str());
-      ReleaseViewState rv = load_release_view(opts);
-      print_hub_status_json(snap, &rv);
-      return 0;
-    }
+  } else {
+    opts.registry_path = resolve_default_registry_path();
+  }
+  if (opts.show_help || opts.show_version) {
+    return 0;
+  }
+  if (opts.dump_status) {
+    HubSnapshot snap = load_hub_snapshot(opts.registry_path.c_str(), opts.bin_dir.c_str());
+    ReleaseViewState rv = load_release_view(opts);
+    print_hub_status_json(snap, &rv);
+    return 0;
   }
   g_win.opts = opts;
   g_win.snap = load_hub_snapshot(g_win.opts.registry_path.c_str(), g_win.opts.bin_dir.c_str());
@@ -818,14 +886,14 @@ namespace {
 
 struct GtkHubState {
   bool dark = false;
-  std::string registry_path = "registry/apps.json";
-  std::string bin_dir = ".";
+  HubCliOptions opts;
   GtkWidget *window = nullptr;
   GtkWidget *theme_btn = nullptr;
   GtkWidget *apps_box = nullptr;
   GtkWidget *kpi_count = nullptr;
   GtkWidget *kpi_source = nullptr;
   GtkWidget *kpi_installed = nullptr;
+  GtkWidget *release_label = nullptr;
   HubSnapshot snap;
   ReleaseViewState release;
 };
@@ -898,7 +966,12 @@ void populate_apps(GtkHubState *st) {
 
 void on_reload_registry(GtkButton *, gpointer data) {
   auto *st = static_cast<GtkHubState *>(data);
-  st->snap = load_hub_snapshot(st->registry_path.c_str(), st->bin_dir.c_str());
+  st->snap = load_hub_snapshot(st->opts.registry_path.c_str(), st->opts.bin_dir.c_str());
+  st->release = load_release_view(st->opts);
+  if (st->release_label) {
+    std::string rsum = format_release_summary(st->release);
+    gtk_label_set_text(GTK_LABEL(st->release_label), rsum.c_str());
+  }
   populate_apps(st);
 }
 
@@ -934,10 +1007,9 @@ int main(int argc, char **argv) {
 #endif
 
   GtkHubState st;
-  st.registry_path = opts.registry_path;
-  st.bin_dir = opts.bin_dir;
-  st.snap = load_hub_snapshot(st.registry_path.c_str(), st.bin_dir.c_str());
-  st.release = load_release_view(opts);
+  st.opts = opts;
+  st.snap = load_hub_snapshot(st.opts.registry_path.c_str(), st.opts.bin_dir.c_str());
+  st.release = load_release_view(st.opts);
 
   st.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   gtk_window_set_title(GTK_WINDOW(st.window), "nhub — N2FlowJS Hub v" NHUB_VERSION_STR);
@@ -1009,10 +1081,10 @@ int main(int argc, char **argv) {
 #endif
     GtkWidget *rrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
     std::string rsum = format_release_summary(st.release);
-    GtkWidget *rlabel = gtk_label_new(rsum.c_str());
-    gtk_label_set_line_wrap(GTK_LABEL(rlabel), TRUE);
-    gtk_widget_set_halign(rlabel, GTK_ALIGN_START);
-    gtk_box_pack_start(GTK_BOX(rrow), rlabel, TRUE, TRUE, 0);
+    st.release_label = gtk_label_new(rsum.c_str());
+    gtk_label_set_line_wrap(GTK_LABEL(st.release_label), TRUE);
+    gtk_widget_set_halign(st.release_label, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(rrow), st.release_label, TRUE, TRUE, 0);
     if (!st.release.html_url.empty()) {
 #ifdef NHUB_HAS_NUI
       GtkWidget *rbtn = nui::gtk3::make_primary_button("Open Release");

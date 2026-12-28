@@ -284,3 +284,45 @@ foreach(empty_flag --release-json --checksums --verify-file)
     message(FATAL_ERROR "Expected empty value rejection for ${empty_flag}: ${RC_EF} ${ERR_EF}")
   endif()
 endforeach()
+
+# Installed-prefix fallback discovery (../share/nhub/apps.json relative to executable dir)
+get_filename_component(PROG_NAME "${PROG}" NAME)
+set(INST_DIR "${CMAKE_CURRENT_BINARY_DIR}/nhub_studio_install_test")
+file(REMOVE_RECURSE "${INST_DIR}")
+file(MAKE_DIRECTORY "${INST_DIR}/bin" "${INST_DIR}/share/nhub" "${INST_DIR}/empty_cwd")
+file(COPY "${PROG}" DESTINATION "${INST_DIR}/bin")
+file(COPY_FILE "${SRC_DIR}/registry/apps.json" "${INST_DIR}/share/nhub/apps.json")
+execute_process(
+  COMMAND "${INST_DIR}/bin/${PROG_NAME}" --dump-status
+  WORKING_DIRECTORY "${INST_DIR}/empty_cwd"
+  RESULT_VARIABLE RC_INST
+  OUTPUT_VARIABLE OUT_INST
+  ERROR_VARIABLE ERR_INST
+)
+file(REMOVE_RECURSE "${INST_DIR}")
+if(NOT RC_INST EQUAL 0 OR NOT OUT_INST MATCHES "share/nhub/apps\\.json")
+  message(FATAL_ERROR "Expected installed share/nhub/apps.json discovery (${RC_INST}): ${OUT_INST} ${ERR_INST}")
+endif()
+
+# Missing file error branches for --release-json, --checksums, and --verify-file
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --release-json "${CMAKE_CURRENT_BINARY_DIR}/missing_rel.json" --asset "a.zip" --dump-status
+  RESULT_VARIABLE RC_MREL OUTPUT_VARIABLE OUT_MREL
+)
+if(NOT RC_MREL EQUAL 0 OR NOT OUT_MREL MATCHES "\"status\":\"error\"" OR NOT OUT_MREL MATCHES "failed to read release json")
+  message(FATAL_ERROR "Expected failed to read release json: ${OUT_MREL}")
+endif()
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --checksums "${CMAKE_CURRENT_BINARY_DIR}/missing_sums.txt" --asset "a.zip" --dump-status
+  RESULT_VARIABLE RC_MSUM OUTPUT_VARIABLE OUT_MSUM
+)
+if(NOT RC_MSUM EQUAL 0 OR NOT OUT_MSUM MATCHES "\"status\":\"error\"" OR NOT OUT_MSUM MATCHES "failed to read checksums file")
+  message(FATAL_ERROR "Expected failed to read checksums file: ${OUT_MSUM}")
+endif()
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --verify-file "${CMAKE_CURRENT_BINARY_DIR}/missing_bin.tar.gz" --dump-status
+  RESULT_VARIABLE RC_MVF OUTPUT_VARIABLE OUT_MVF
+)
+if(NOT RC_MVF EQUAL 0 OR NOT OUT_MVF MATCHES "\"status\":\"error\"" OR NOT OUT_MVF MATCHES "failed to hash verify file")
+  message(FATAL_ERROR "Expected failed to hash verify file: ${OUT_MVF}")
+endif()
