@@ -12,14 +12,15 @@ static void print_usage(void) {
   printf("  nhub-cli info <app-id>                     Show details for a managed app\n");
   printf("  nhub-cli registry [apps.json]              Load & validate JSON app registry\n");
   printf("  nhub-cli check <app> <cur> --latest <ver>  Check if update is available for app\n");
-  printf("  nhub-cli status <apps.json> <bin-dir>      Check installed binaries in directory\n");
+  printf("  nhub-cli status <apps.json> <bin-dir> [--json]\n");
+  printf("                                             Check installed binaries in directory\n");
   printf("  nhub-cli cmp <a> <b>                       Compare two semver strings\n");
   printf("  nhub-cli sha256 <file>                     Compute SHA-256 digest of a file\n");
   printf("  nhub-cli verify <file> <hex|SHA256SUMS>    Verify file against hex or SHA256SUMS.txt\n");
   printf("  nhub-cli release-urls <app|repo> <tag> <asset>\n");
   printf("                                             Build validated GitHub Release URLs\n");
   printf("  nhub-cli api-url <app|repo> [tag]          Build GitHub Releases API URL\n");
-  printf("  nhub-cli parse-release <release.json> <asset>\n");
+  printf("  nhub-cli parse-release <release.json> <asset> [--json]\n");
   printf("                                             Extract release tag & verified asset URLs\n");
   printf("  nhub-cli inspect-release <app|repo> <release.json> <asset> <SHA256SUMS> <file> [--json]\n");
   printf("                                             Dry-run release metadata + SHA-256 verification\n");
@@ -207,7 +208,9 @@ int main(int argc, char **argv) {
     printf("%s\n", api_url);
     return 0;
   }
-  if (argc == 4 && strcmp(argv[1], "parse-release") == 0) {
+  if ((argc == 4 || (argc == 5 && strcmp(argv[4], "--json") == 0)) &&
+      strcmp(argv[1], "parse-release") == 0) {
+    const bool json_mode = (argc == 5);
     char *json_text = read_small_text_file(argv[2]);
     if (!json_text) {
       fprintf(stderr, "Failed to read release JSON: %s\n", argv[2]);
@@ -220,14 +223,28 @@ int main(int argc, char **argv) {
       fprintf(stderr, "Invalid release JSON or asset '%s' not found\n", argv[3]);
       return 1;
     }
-    printf("tag=%s\ndraft=%s\nprerelease=%s\nhtml_url=%s\ndownload=%s\nchecksums=%s\nasset_size=%llu\n",
-           info.tag_name,
-           info.draft ? "true" : "false",
-           info.prerelease ? "true" : "false",
-           info.html_url,
-           info.download_url,
-           info.checksums_url,
-           (unsigned long long)info.asset_size);
+    if (json_mode) {
+      fputs("{\"tag\":", stdout);
+      json_escape_print(info.tag_name);
+      printf(",\"draft\":%s,\"prerelease\":%s,\"html_url\":",
+             info.draft ? "true" : "false",
+             info.prerelease ? "true" : "false");
+      json_escape_print(info.html_url);
+      fputs(",\"download\":", stdout);
+      json_escape_print(info.download_url);
+      fputs(",\"checksums\":", stdout);
+      json_escape_print(info.checksums_url);
+      printf(",\"asset_size\":%llu}\n", (unsigned long long)info.asset_size);
+    } else {
+      printf("tag=%s\ndraft=%s\nprerelease=%s\nhtml_url=%s\ndownload=%s\nchecksums=%s\nasset_size=%llu\n",
+             info.tag_name,
+             info.draft ? "true" : "false",
+             info.prerelease ? "true" : "false",
+             info.html_url,
+             info.download_url,
+             info.checksums_url,
+             (unsigned long long)info.asset_size);
+    }
     return 0;
   }
   if (argc == 5 && strcmp(argv[1], "release-urls") == 0) {
@@ -276,7 +293,9 @@ int main(int argc, char **argv) {
            st.update_available ? "true" : "false", st.semver_cmp);
     return 0;
   }
-  if (argc == 4 && strcmp(argv[1], "status") == 0) {
+  if ((argc == 4 || (argc == 5 && strcmp(argv[4], "--json") == 0)) &&
+      strcmp(argv[1], "status") == 0) {
+    const bool json_mode = (argc == 5);
     nhub_registry_t reg;
     if (!nhub_registry_load_file(argv[2], &reg)) {
       fprintf(stderr, "Failed to load or validate registry: %s\n", argv[2]);
@@ -287,12 +306,34 @@ int main(int argc, char **argv) {
 #else
     const bool is_win = false;
 #endif
-    for (size_t i = 0U; i < reg.app_count; i++) {
-      const nhub_registry_app_t *a = &reg.apps[i];
-      size_t total = is_win ? a->windows_bin_count : a->linux_bin_count;
-      size_t found = nhub_count_installed_bins(a, argv[3], is_win);
-      printf("%-8s  installed=%llu/%llu\n",
-             a->id, (unsigned long long)found, (unsigned long long)total);
+    if (json_mode) {
+      fputs("{\"organization\":", stdout);
+      json_escape_print(reg.organization);
+      fputs(",\"bin_dir\":", stdout);
+      json_escape_print(argv[3]);
+      fputs(",\"apps\":[", stdout);
+      for (size_t i = 0U; i < reg.app_count; i++) {
+        const nhub_registry_app_t *a = &reg.apps[i];
+        size_t total = is_win ? a->windows_bin_count : a->linux_bin_count;
+        size_t found = nhub_count_installed_bins(a, argv[3], is_win);
+        if (i > 0U) {
+          putchar(',');
+        }
+        fputs("{\"id\":", stdout);
+        json_escape_print(a->id);
+        printf(",\"installed\":%llu,\"total\":%llu}",
+               (unsigned long long)found,
+               (unsigned long long)total);
+      }
+      fputs("]}\n", stdout);
+    } else {
+      for (size_t i = 0U; i < reg.app_count; i++) {
+        const nhub_registry_app_t *a = &reg.apps[i];
+        size_t total = is_win ? a->windows_bin_count : a->linux_bin_count;
+        size_t found = nhub_count_installed_bins(a, argv[3], is_win);
+        printf("%-8s  installed=%llu/%llu\n",
+               a->id, (unsigned long long)found, (unsigned long long)total);
+      }
     }
     nhub_registry_free(&reg);
     return 0;

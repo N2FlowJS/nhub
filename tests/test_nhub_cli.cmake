@@ -247,9 +247,28 @@ if(DEFINED SRC_DIR)
     file(WRITE "${mixed_dir}/nflowd" "stub")
   endif()
   execute_process(COMMAND "${PROG}" status "${SRC_DIR}/registry/apps.json" "${mixed_dir}" RESULT_VARIABLE rc OUTPUT_VARIABLE out)
-  file(REMOVE_RECURSE "${mixed_dir}")
   if(NOT rc EQUAL 0 OR NOT out MATCHES "nbase[ \t]+installed=1/5" OR NOT out MATCHES "nflow[ \t]+installed=1/4")
+    file(REMOVE_RECURSE "${mixed_dir}")
     message(FATAL_ERROR "nhub-cli status mixed-dir failed (expected nbase=1/5, nflow=1/4): ${rc} ${out}")
+  endif()
+  execute_process(COMMAND "${PROG}" status "${SRC_DIR}/registry/apps.json" "${mixed_dir}" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+  file(REMOVE_RECURSE "${mixed_dir}")
+  if(NOT rc EQUAL 0
+     OR NOT out MATCHES "\"organization\":\"N2FlowJS\""
+     OR NOT out MATCHES "\"id\":\"nbase\",\"installed\":1,\"total\":5"
+     OR NOT out MATCHES "\"id\":\"nflow\",\"installed\":1,\"total\":4")
+    message(FATAL_ERROR "nhub-cli status --json mixed-dir failed: ${rc} ${out}")
+  endif()
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+    string(JSON status_org ERROR_VARIABLE json_err GET "${out}" organization)
+    string(JSON status_apps_len ERROR_VARIABLE json_err2 LENGTH "${out}" apps)
+    if(json_err OR json_err2 OR NOT status_org STREQUAL "N2FlowJS" OR status_apps_len EQUAL 0)
+      message(FATAL_ERROR "nhub-cli status --json produced invalid JSON: ${json_err} ${json_err2} ${out}")
+    endif()
+  endif()
+  execute_process(COMMAND "${PROG}" status "${SRC_DIR}/registry/apps.json" "${CMAKE_CURRENT_BINARY_DIR}" --bad-flag RESULT_VARIABLE rc)
+  if(rc EQUAL 0)
+    message(FATAL_ERROR "nhub-cli status should reject invalid trailing flag")
   endif()
 endif()
 
@@ -292,6 +311,31 @@ execute_process(COMMAND "${PROG}" parse-release "${rel_json_file}" "nflow-linux-
 if(NOT rc EQUAL 0 OR NOT out MATCHES "tag=v2\\.4\\.34" OR NOT out MATCHES "asset_size=4096" OR NOT out MATCHES "checksums=https://github\\.com/N2FlowJS/nflow/releases/download/v2\\.4\\.34/SHA256SUMS\\.txt")
   file(REMOVE "${rel_json_file}")
   message(FATAL_ERROR "nhub-cli parse-release failed: ${rc} ${out}")
+endif()
+execute_process(COMMAND "${PROG}" parse-release "${rel_json_file}" "nflow-linux-x86_64.tar.gz" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0
+   OR NOT out MATCHES "\"tag\":\"v2\\.4\\.34\""
+   OR NOT out MATCHES "\"draft\":false"
+   OR NOT out MATCHES "\"prerelease\":false"
+   OR NOT out MATCHES "\"html_url\":\"https://github\\.com/N2FlowJS/nflow/releases/tag/v2\\.4\\.34\""
+   OR NOT out MATCHES "\"download\":\"https://github\\.com/N2FlowJS/nflow/releases/download/v2\\.4\\.34/nflow-linux-x86_64\\.tar\\.gz\""
+   OR NOT out MATCHES "\"checksums\":\"https://github\\.com/N2FlowJS/nflow/releases/download/v2\\.4\\.34/SHA256SUMS\\.txt\""
+   OR NOT out MATCHES "\"asset_size\":4096")
+  file(REMOVE "${rel_json_file}")
+  message(FATAL_ERROR "nhub-cli parse-release --json failed: ${rc} ${out}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON pr_tag ERROR_VARIABLE json_err GET "${out}" tag)
+  string(JSON pr_size ERROR_VARIABLE json_err2 GET "${out}" asset_size)
+  if(json_err OR json_err2 OR NOT pr_tag STREQUAL "v2.4.34" OR NOT pr_size EQUAL 4096)
+    file(REMOVE "${rel_json_file}")
+    message(FATAL_ERROR "nhub-cli parse-release --json produced invalid JSON: ${json_err} ${json_err2} ${out}")
+  endif()
+endif()
+execute_process(COMMAND "${PROG}" parse-release "${rel_json_file}" "nflow-linux-x86_64.tar.gz" --bad-flag RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  file(REMOVE "${rel_json_file}")
+  message(FATAL_ERROR "nhub-cli parse-release should reject invalid trailing flag")
 endif()
 execute_process(COMMAND "${PROG}" parse-release "${rel_json_file}" "missing-asset.zip" RESULT_VARIABLE rc)
 if(rc EQUAL 0)
