@@ -950,7 +950,7 @@ if(NHUB_CLI_PY3 AND NOT WIN32)
   file(WRITE "${cli_pfx_home}/.local/share/nflow/bin/nflowd" "stub")
   file(WRITE "${cli_pfx_home}/.local/share/nflow/bin/nflow-studio" "stub")
   execute_process(
-    COMMAND "${CMAKE_COMMAND}" -E env "HOME=${cli_pfx_home}" "${PROG}" status --registry "${SRC_DIR}/registry/apps.json" --json
+    COMMAND "${CMAKE_COMMAND}" -E env "HOME=${cli_pfx_home}" "PATH=/nonexistent" "${PROG}" status --registry "${SRC_DIR}/registry/apps.json" --json
     RESULT_VARIABLE rc_cpfx
     OUTPUT_VARIABLE out_cpfx
     ERROR_VARIABLE err_cpfx
@@ -959,6 +959,25 @@ if(NHUB_CLI_PY3 AND NOT WIN32)
   if(NOT rc_cpfx EQUAL 0 OR NOT out_cpfx MATCHES "\"total_installed\":3")
     file(REMOVE_RECURSE "${cust_dir}")
     message(FATAL_ERROR "Expected per-app HOME prefix discovery in nhub-cli (${rc_cpfx}): ${out_cpfx} ${err_cpfx}")
+  endif()
+
+  # Verify PATH auto-discovery when --bin-dir is omitted and HOME has no per-app prefix
+  set(cli_path_dir "${CMAKE_CURRENT_BINARY_DIR}/nhub_cli_path_bins")
+  set(cli_empty_home "${CMAKE_CURRENT_BINARY_DIR}/nhub_cli_empty_home")
+  file(REMOVE_RECURSE "${cli_path_dir}" "${cli_empty_home}")
+  file(MAKE_DIRECTORY "${cli_path_dir}" "${cli_empty_home}")
+  file(WRITE "${cli_path_dir}/nbased" "stub")
+  file(WRITE "${cli_path_dir}/nflow-cli" "stub")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env "HOME=${cli_empty_home}" "PATH=${cli_path_dir}" "${PROG}" status --registry "${SRC_DIR}/registry/apps.json" --json
+    RESULT_VARIABLE rc_cpath
+    OUTPUT_VARIABLE out_cpath
+    ERROR_VARIABLE err_cpath
+  )
+  file(REMOVE_RECURSE "${cli_path_dir}" "${cli_empty_home}")
+  if(NOT rc_cpath EQUAL 0 OR NOT out_cpath MATCHES "\"total_installed\":2" OR NOT out_cpath MATCHES "\"daemon_ready\":true")
+    file(REMOVE_RECURSE "${cust_dir}")
+    message(FATAL_ERROR "Expected PATH auto-discovery in nhub-cli (${rc_cpath}): ${out_cpath} ${err_cpath}")
   endif()
 endif()
 
@@ -974,15 +993,25 @@ else()
   file(WRITE "${cli_inst_dir}/bin/nbased" "stub")
 endif()
 file(COPY_FILE "${SRC_DIR}/registry/apps.json" "${cli_inst_dir}/share/nhub/apps.json")
-execute_process(
-  COMMAND "${cli_inst_dir}/bin/${CLI_PROG_NAME}" status --json
-  WORKING_DIRECTORY "${cli_inst_dir}/empty_cwd"
-  RESULT_VARIABLE rc_cinst
-  OUTPUT_VARIABLE out_cinst
-  ERROR_VARIABLE err_cinst
-)
+if(WIN32)
+  execute_process(
+    COMMAND "${cli_inst_dir}/bin/${CLI_PROG_NAME}" status --json
+    WORKING_DIRECTORY "${cli_inst_dir}/empty_cwd"
+    RESULT_VARIABLE rc_cinst
+    OUTPUT_VARIABLE out_cinst
+    ERROR_VARIABLE err_cinst
+  )
+else()
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env "HOME=${cli_inst_dir}/empty_cwd" "PATH=/nonexistent" "${cli_inst_dir}/bin/${CLI_PROG_NAME}" status --json
+    WORKING_DIRECTORY "${cli_inst_dir}/empty_cwd"
+    RESULT_VARIABLE rc_cinst
+    OUTPUT_VARIABLE out_cinst
+    ERROR_VARIABLE err_cinst
+  )
+endif()
 file(REMOVE_RECURSE "${cli_inst_dir}")
-if(NOT rc_cinst EQUAL 0 OR NOT out_cinst MATCHES "\"total_installed\":1" OR NOT out_cinst MATCHES "\"daemon_ready\":true")
+if(NOT rc_cinst EQUAL 0 OR NOT out_cinst MATCHES "\"total_installed\":1" OR NOT out_cinst MATCHES "\"daemon_ready\":true" OR NOT out_cinst MATCHES "\"source\":")
   file(REMOVE_RECURSE "${cust_dir}")
   message(FATAL_ERROR "Expected installed prefix auto-discovery in nhub-cli status (${rc_cinst}): ${out_cinst} ${err_cinst}")
 endif()

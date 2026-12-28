@@ -147,6 +147,38 @@ static inline bool nhub_probe_any_app_bin(const nhub_registry_app_t *a, const ch
   return false;
 }
 
+static inline bool nhub_probe_find_in_path(
+    const nhub_registry_app_t *a,
+    bool is_windows,
+    char *out_dir,
+    size_t cap) {
+  if (!a || !out_dir || cap == 0U) return false;
+  const char *env_path = getenv("PATH");
+  if (!env_path || env_path[0] == '\0') return false;
+#ifdef _WIN32
+  const char list_sep = ';';
+#else
+  const char list_sep = ':';
+#endif
+  const char *p = env_path;
+  while (*p != '\0') {
+    const char *end = strchr(p, list_sep);
+    size_t seglen = end ? (size_t)(end - p) : strlen(p);
+    if (seglen > 0U && seglen < 1024U) {
+      char seg[1024];
+      memcpy(seg, p, seglen);
+      seg[seglen] = '\0';
+      if (nhub_probe_any_app_bin(a, seg, is_windows)) {
+        int wr = snprintf(out_dir, cap, "%s", seg);
+        if (wr > 0 && (size_t)wr < cap) return true;
+      }
+    }
+    if (!end) break;
+    p = end + 1;
+  }
+  return false;
+}
+
 static inline void nhub_probe_resolve_app_bin_dir(
     const nhub_registry_app_t *a,
     const char *primary_dir,
@@ -177,6 +209,15 @@ static inline void nhub_probe_resolve_app_bin_dir(
     snprintf(out_dir, cap, "%s", cand);
     return;
   }
+  if (nhub_probe_find_in_path(a, is_windows, out_dir, cap)) {
+    return;
+  }
+  if (local_app && local_app[0] != '\0' &&
+      snprintf(cand, sizeof(cand), "%s\\Programs\\%s\\bin", local_app, a->id) > 0 &&
+      nhub_probe_any_app_bin(a, cand, is_windows)) {
+    snprintf(out_dir, cap, "%s", cand);
+    return;
+  }
 #else
   const char *home = getenv("HOME");
   if (home && home[0] != '\0' &&
@@ -189,6 +230,9 @@ static inline void nhub_probe_resolve_app_bin_dir(
       snprintf(cand, sizeof(cand), "%s/../../%s/bin", exe_dir, a->id) > 0 &&
       nhub_probe_any_app_bin(a, cand, is_windows)) {
     snprintf(out_dir, cap, "%s", cand);
+    return;
+  }
+  if (nhub_probe_find_in_path(a, is_windows, out_dir, cap)) {
     return;
   }
 #endif

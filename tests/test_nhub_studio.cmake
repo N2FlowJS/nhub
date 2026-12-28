@@ -312,13 +312,23 @@ else()
   file(WRITE "${INST_DIR}/bin/nflowd" "")
 endif()
 file(COPY_FILE "${SRC_DIR}/registry/apps.json" "${INST_DIR}/share/nhub/apps.json")
-execute_process(
-  COMMAND "${INST_DIR}/bin/${PROG_NAME}" --dump-status
-  WORKING_DIRECTORY "${INST_DIR}/empty_cwd"
-  RESULT_VARIABLE RC_INST
-  OUTPUT_VARIABLE OUT_INST
-  ERROR_VARIABLE ERR_INST
-)
+if(WIN32)
+  execute_process(
+    COMMAND "${INST_DIR}/bin/${PROG_NAME}" --dump-status
+    WORKING_DIRECTORY "${INST_DIR}/empty_cwd"
+    RESULT_VARIABLE RC_INST
+    OUTPUT_VARIABLE OUT_INST
+    ERROR_VARIABLE ERR_INST
+  )
+else()
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env "HOME=${INST_DIR}/empty_cwd" "PATH=/nonexistent" "${INST_DIR}/bin/${PROG_NAME}" --dump-status
+    WORKING_DIRECTORY "${INST_DIR}/empty_cwd"
+    RESULT_VARIABLE RC_INST
+    OUTPUT_VARIABLE OUT_INST
+    ERROR_VARIABLE ERR_INST
+  )
+endif()
 file(REMOVE_RECURSE "${INST_DIR}")
 if(NOT RC_INST EQUAL 0 OR NOT OUT_INST MATCHES "share/nhub/apps\\.json" OR NOT OUT_INST MATCHES "\"total_installed\":2")
   message(FATAL_ERROR "Expected installed share/nhub/apps.json and bin_dir discovery (${RC_INST}): ${OUT_INST} ${ERR_INST}")
@@ -434,7 +444,7 @@ if(NHUB_PY3 AND NOT WIN32)
   file(WRITE "${PFX_HOME}/.local/share/nbase/bin/nbase-studio" "stub")
   file(WRITE "${PFX_HOME}/.local/share/nflow/bin/nflowd" "stub")
   execute_process(
-    COMMAND "${CMAKE_COMMAND}" -E env "HOME=${PFX_HOME}" "${PROG}" "${SRC_DIR}/registry/apps.json" --dump-status
+    COMMAND "${CMAKE_COMMAND}" -E env "HOME=${PFX_HOME}" "PATH=/nonexistent" "${PROG}" "${SRC_DIR}/registry/apps.json" --dump-status
     RESULT_VARIABLE RC_PFX
     OUTPUT_VARIABLE OUT_PFX
     ERROR_VARIABLE ERR_PFX
@@ -451,6 +461,34 @@ if(NHUB_PY3 AND NOT WIN32)
        NOT pfx_dir0 MATCHES "nbase/bin$" OR
        NOT pfx_dir1 MATCHES "nflow/bin$")
       message(FATAL_ERROR "Unexpected per-app prefix discovery JSON: ${OUT_PFX}")
+    endif()
+  endif()
+
+  # PATH auto-discovery fallback when --bin-dir is omitted and HOME has no per-app prefix
+  set(PATH_BIN_DIR "${CMAKE_CURRENT_BINARY_DIR}/nhub_studio_path_bins")
+  set(EMPTY_HOME "${CMAKE_CURRENT_BINARY_DIR}/nhub_studio_empty_home")
+  file(REMOVE_RECURSE "${PATH_BIN_DIR}" "${EMPTY_HOME}")
+  file(MAKE_DIRECTORY "${PATH_BIN_DIR}" "${EMPTY_HOME}")
+  file(WRITE "${PATH_BIN_DIR}/nbased" "stub")
+  file(WRITE "${PATH_BIN_DIR}/nflowd" "stub")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env "HOME=${EMPTY_HOME}" "PATH=${PATH_BIN_DIR}" "${PROG}" "${SRC_DIR}/registry/apps.json" --dump-status
+    RESULT_VARIABLE RC_PATH_P
+    OUTPUT_VARIABLE OUT_PATH_P
+    ERROR_VARIABLE ERR_PATH_P
+  )
+  file(REMOVE_RECURSE "${PATH_BIN_DIR}" "${EMPTY_HOME}")
+  if(NOT RC_PATH_P EQUAL 0)
+    message(FATAL_ERROR "nhub-studio PATH auto-discovery failed (${RC_PATH_P}): ${ERR_PATH_P}")
+  endif()
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+    string(JSON path_tot GET "${OUT_PATH_P}" total_installed)
+    string(JSON path_dir0 GET "${OUT_PATH_P}" apps 0 resolved_bin_dir)
+    string(JSON path_dir1 GET "${OUT_PATH_P}" apps 1 resolved_bin_dir)
+    if(NOT path_tot EQUAL 2 OR
+       NOT path_dir0 STREQUAL "${PATH_BIN_DIR}" OR
+       NOT path_dir1 STREQUAL "${PATH_BIN_DIR}")
+      message(FATAL_ERROR "Unexpected PATH auto-discovery JSON: ${OUT_PATH_P}")
     endif()
   endif()
 endif()

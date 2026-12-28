@@ -444,6 +444,64 @@ static int test_project_conf_and_version_info(void) {
   return 0;
 }
 
+static int test_app_probe_path_fallback(void) {
+#ifdef _WIN32
+  const char *pdir = "nhub_path_probe_test";
+  const char *empty_dir = "nhub_path_probe_empty";
+  const char *bin_path = "nhub_path_probe_test\\nflowd.exe";
+  const bool is_win = true;
+#else
+  const char *pdir = "/tmp/nhub_path_probe_test";
+  const char *empty_dir = "/tmp/nhub_path_probe_empty";
+  const char *bin_path = "/tmp/nhub_path_probe_test/nflowd";
+  const bool is_win = false;
+#endif
+  (void)NHUB_MKDIR(pdir);
+  (void)NHUB_MKDIR(empty_dir);
+  FILE *fp = fopen(bin_path, "wb");
+  CHECK(fp != NULL);
+  fputs("stub", fp);
+  fclose(fp);
+
+  nhub_registry_app_t app;
+  memset(&app, 0, sizeof(app));
+  snprintf(app.id, sizeof(app.id), "nflow");
+  app.linux_bin_count = 1U;
+  snprintf(app.linux_bins[0], sizeof(app.linux_bins[0]), "nflowd");
+  app.windows_bin_count = 1U;
+  snprintf(app.windows_bins[0], sizeof(app.windows_bins[0]), "nflowd.exe");
+
+  const char *old_path = getenv("PATH");
+  char saved_path[4096];
+  saved_path[0] = '\0';
+  if (old_path) {
+    snprintf(saved_path, sizeof(saved_path), "%s", old_path);
+  }
+#ifdef _WIN32
+  _putenv_s("PATH", pdir);
+#else
+  setenv("PATH", pdir, 1);
+#endif
+
+  char resolved[1200];
+  nhub_probe_resolve_app_bin_dir(&app, empty_dir, is_win, false, resolved, sizeof(resolved));
+  CHECK(strcmp(resolved, empty_dir) == 0);
+
+  nhub_probe_resolve_app_bin_dir(&app, empty_dir, is_win, true, resolved, sizeof(resolved));
+  CHECK(strcmp(resolved, pdir) == 0);
+
+#ifdef _WIN32
+  _putenv_s("PATH", saved_path);
+#else
+  if (saved_path[0] != '\0') setenv("PATH", saved_path, 1);
+  else unsetenv("PATH");
+#endif
+  remove(bin_path);
+  (void)NHUB_RMDIR(pdir);
+  (void)NHUB_RMDIR(empty_dir);
+  return 0;
+}
+
 int main(void) {
   if (test_semver_and_registry() != 0) return 1;
   if (test_sha256_vectors_and_files() != 0) return 1;
@@ -452,6 +510,7 @@ int main(void) {
   if (test_update_check_and_installed_bins() != 0) return 1;
   if (test_release_json_and_api_url() != 0) return 1;
   if (test_project_conf_and_version_info() != 0) return 1;
+  if (test_app_probe_path_fallback() != 0) return 1;
   CHECK(!nhub_probe_localhost_port(0U));
   CHECK(nhub_probe_is_daemon_bin("nbase", "nbased"));
   CHECK(nhub_probe_is_daemon_bin("nflow", "nflowd.exe"));

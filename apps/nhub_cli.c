@@ -705,6 +705,8 @@ int main(int argc, char **argv) {
     if (json_mode) {
       fputs("{\"organization\":", stdout);
       json_escape_print(reg.organization);
+      fputs(",\"source\":", stdout);
+      json_escape_print(reg_path);
       fputs(",\"bin_dir\":", stdout);
       json_escape_print(bin_dir);
       fputs(",\"apps\":[", stdout);
