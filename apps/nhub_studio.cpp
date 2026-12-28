@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <sys/stat.h>
 #include <vector>
 
 namespace {
@@ -31,9 +32,38 @@ struct AppViewItem {
   size_t win_bins = 0U;
   size_t installed_bins = 0U;
   size_t target_bins = 0U;
+  std::vector<std::string> installed_names;
+  std::vector<std::string> missing_names;
   std::string description;
   std::string releases_url;
 };
+
+bool is_regular_file_in_dir(const std::string &dir, const char *name) {
+  if (dir.empty() || !name || name[0] == '\0') return false;
+#ifdef _WIN32
+  const char sep = '\\';
+#else
+  const char sep = '/';
+#endif
+  bool has_trailing = (dir.back() == '/' || dir.back() == '\\');
+  std::string full = has_trailing ? (dir + name) : (dir + sep + name);
+#ifdef _WIN32
+  struct _stat sb;
+  return (_stat(full.c_str(), &sb) == 0) && ((sb.st_mode & _S_IFMT) == _S_IFREG);
+#else
+  struct stat sb;
+  return (stat(full.c_str(), &sb) == 0) && S_ISREG(sb.st_mode);
+#endif
+}
+
+std::string join_names(const std::vector<std::string> &items) {
+  std::string out;
+  for (size_t i = 0U; i < items.size(); i++) {
+    if (i > 0U) out += ", ";
+    out += items[i];
+  }
+  return out;
+}
 
 struct HubSnapshot {
   std::string organization = "N2FlowJS";
@@ -67,6 +97,14 @@ HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json",
       item.win_bins = a->windows_bin_count;
       item.target_bins = is_windows ? a->windows_bin_count : a->linux_bin_count;
       item.installed_bins = nhub_count_installed_bins(a, snap.bin_dir.c_str(), is_windows);
+      for (size_t b = 0U; b < item.target_bins; b++) {
+        const char *bname = is_windows ? a->windows_bins[b] : a->linux_bins[b];
+        if (is_regular_file_in_dir(snap.bin_dir, bname)) {
+          item.installed_names.emplace_back(bname);
+        } else {
+          item.missing_names.emplace_back(bname);
+        }
+      }
       item.description = a->description;
       item.releases_url = std::string("https://github.com/") + a->repo + "/releases";
       snap.total_installed += item.installed_bins;
@@ -117,18 +155,32 @@ bool parse_hub_args(int argc, char **argv, HubCliOptions *opts) {
         std::fprintf(stderr, "Missing value for --bin-dir\n");
         return false;
       }
-      opts->bin_dir = argv[++i];
+      const char *val = argv[++i];
+      if (val[0] == '\0') {
+        std::fprintf(stderr, "Empty --bin-dir is not allowed\n");
+        return false;
+      }
+      opts->bin_dir = val;
     } else if (std::strcmp(arg, "--registry") == 0) {
       if (i + 1 >= argc) {
         std::fprintf(stderr, "Missing value for --registry\n");
         return false;
       }
-      opts->registry_path = argv[++i];
+      const char *val = argv[++i];
+      if (val[0] == '\0') {
+        std::fprintf(stderr, "Empty --registry is not allowed\n");
+        return false;
+      }
+      opts->registry_path = val;
       got_positional_registry = true;
     } else if (arg[0] == '-') {
       std::fprintf(stderr, "Unknown option: %s\n", arg);
       return false;
     } else if (!got_positional_registry) {
+      if (arg[0] == '\0') {
+        std::fprintf(stderr, "Empty registry path is not allowed\n");
+        return false;
+      }
       opts->registry_path = arg;
       got_positional_registry = true;
     } else {
@@ -182,11 +234,13 @@ std::string json_escape(const std::string &s) {
 void print_hub_status_json(const HubSnapshot &snap) {
   std::string esc_org = json_escape(snap.organization);
   std::string esc_src = json_escape(snap.source);
+  std::string esc_bin = json_escape(snap.bin_dir);
   std::printf(
-      "{\"organization\":\"%s\",\"source\":\"%s\",\"app_count\":%zu,"
+      "{\"organization\":\"%s\",\"source\":\"%s\",\"bin_dir\":\"%s\",\"app_count\":%zu,"
       "\"total_installed\":%zu,\"total_bins\":%zu,\"apps\":[",
       esc_org.c_str(),
       esc_src.c_str(),
+      esc_bin.c_str(),
       snap.apps.size(),
       snap.total_installed,
       snap.total_bins);
@@ -196,13 +250,14 @@ void print_hub_status_json(const HubSnapshot &snap) {
     std::string esc_repo = json_escape(a.repo);
     std::printf(
         "%s{\"id\":\"%s\",\"repo\":\"%s\",\"port\":%u,"
-        "\"installed_bins\":%zu,\"target_bins\":%zu}",
+        "\"installed_bins\":%zu,\"target_bins\":%zu,\"missing_bins\":%zu}",
         i == 0U ? "" : ",",
         esc_id.c_str(),
         esc_repo.c_str(),
         static_cast<unsigned>(a.port),
         a.installed_bins,
-        a.target_bins);
+        a.target_bins,
+        a.missing_names.size());
   }
   std::printf("]}\n");
 }
@@ -524,6 +579,12 @@ void populate_apps(GtkHubState *st) {
     if (app.target_bins > 0U) {
       detail += "  [installed " + std::to_string(app.installed_bins) + "/" +
                 std::to_string(app.target_bins) + "]";
+      if (!app.installed_names.empty()) {
+        detail += " [ok: " + join_names(app.installed_names) + "]";
+      }
+      if (!app.missing_names.empty()) {
+        detail += " [missing: " + join_names(app.missing_names) + "]";
+      }
     }
     if (app.linux_bins > 0U || app.win_bins > 0U) {
       detail += "  [linux=" + std::to_string(app.linux_bins) +
