@@ -231,6 +231,36 @@ std::string json_escape(const std::string &s) {
   return out;
 }
 
+std::string json_escape(const std::string &s);
+
+std::string format_app_detail(const AppViewItem &app) {
+  std::string detail = app.description;
+  if (app.target_bins > 0U) {
+    detail += "  [installed " + std::to_string(app.installed_bins) + "/" +
+              std::to_string(app.target_bins) + "]";
+    if (!app.installed_names.empty()) {
+      detail += " [ok: " + join_names(app.installed_names) + "]";
+    }
+    if (!app.missing_names.empty()) {
+      detail += " [missing: " + join_names(app.missing_names) + "]";
+    }
+  }
+  if (app.linux_bins > 0U || app.win_bins > 0U) {
+    detail += "  [linux=" + std::to_string(app.linux_bins) +
+              ", win=" + std::to_string(app.win_bins) + "]";
+  }
+  return detail;
+}
+
+void print_json_str_array(const std::vector<std::string> &items) {
+  std::printf("[");
+  for (size_t i = 0U; i < items.size(); i++) {
+    std::string esc = json_escape(items[i]);
+    std::printf("%s\"%s\"", i == 0U ? "" : ",", esc.c_str());
+  }
+  std::printf("]");
+}
+
 void print_hub_status_json(const HubSnapshot &snap) {
   std::string esc_org = json_escape(snap.organization);
   std::string esc_src = json_escape(snap.source);
@@ -250,7 +280,7 @@ void print_hub_status_json(const HubSnapshot &snap) {
     std::string esc_repo = json_escape(a.repo);
     std::printf(
         "%s{\"id\":\"%s\",\"repo\":\"%s\",\"port\":%u,"
-        "\"installed_bins\":%zu,\"target_bins\":%zu,\"missing_bins\":%zu}",
+        "\"installed_bins\":%zu,\"target_bins\":%zu,\"missing_bins\":%zu,\"installed\":",
         i == 0U ? "" : ",",
         esc_id.c_str(),
         esc_repo.c_str(),
@@ -258,6 +288,10 @@ void print_hub_status_json(const HubSnapshot &snap) {
         a.installed_bins,
         a.target_bins,
         a.missing_names.size());
+    print_json_str_array(a.installed_names);
+    std::printf(",\"missing\":");
+    print_json_str_array(a.missing_names);
+    std::printf("}");
   }
   std::printf("]}\n");
 }
@@ -391,8 +425,10 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     TextOutA(hdc, 36, y + 14, line1.c_str(), static_cast<int>(line1.size()));
     SelectObject(hdc, g_win.theme.font_ui);
     SetTextColor(hdc, p.text);
-    TextOutA(hdc, 36, y + 38, g_win.snap.apps[i].description.c_str(),
-             static_cast<int>(g_win.snap.apps[i].description.size()));
+    std::string detail = format_app_detail(g_win.snap.apps[i]);
+    int dright = (w > 190) ? (w - 140) : (w - 36);
+    RECT drc = {36, y + 38, dright, y + 66};
+    DrawTextA(hdc, detail.c_str(), -1, &drc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
     y += 92;
   }
   SelectObject(hdc, oldf);
@@ -575,21 +611,7 @@ void populate_apps(GtkHubState *st) {
     gtk_box_pack_start(GTK_BOX(card), h, FALSE, FALSE, 0);
 #endif
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-    std::string detail = app.description;
-    if (app.target_bins > 0U) {
-      detail += "  [installed " + std::to_string(app.installed_bins) + "/" +
-                std::to_string(app.target_bins) + "]";
-      if (!app.installed_names.empty()) {
-        detail += " [ok: " + join_names(app.installed_names) + "]";
-      }
-      if (!app.missing_names.empty()) {
-        detail += " [missing: " + join_names(app.missing_names) + "]";
-      }
-    }
-    if (app.linux_bins > 0U || app.win_bins > 0U) {
-      detail += "  [linux=" + std::to_string(app.linux_bins) +
-                ", win=" + std::to_string(app.win_bins) + "]";
-    }
+    std::string detail = format_app_detail(app);
     GtkWidget *desc = gtk_label_new(detail.c_str());
     gtk_label_set_line_wrap(GTK_LABEL(desc), TRUE);
     gtk_widget_set_halign(desc, GTK_ALIGN_START);
