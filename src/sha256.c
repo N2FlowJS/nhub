@@ -3,6 +3,7 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
 typedef struct nhub_sha256_ctx {
   uint32_t state[8];
@@ -162,6 +163,19 @@ bool nhub_sha256_file(const char *path, char out_hex[65]) {
     }
     return false;
   }
+#ifdef _WIN32
+  struct _stat sb;
+  if (_stat(path, &sb) != 0 || ((sb.st_mode & _S_IFMT) != _S_IFREG)) {
+    out_hex[0] = '\0';
+    return false;
+  }
+#else
+  struct stat sb;
+  if (stat(path, &sb) != 0 || !S_ISREG(sb.st_mode)) {
+    out_hex[0] = '\0';
+    return false;
+  }
+#endif
   FILE *fp = fopen(path, "rb");
   if (!fp) {
     out_hex[0] = '\0';

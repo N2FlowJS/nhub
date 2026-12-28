@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Regular-File Guard in `nhub_sha256_file()` & Single-Pass CLI Verification (`src/sha256.c`, `apps/nhub_cli.c`, `tests/test_nhub.c`, `tests/test_nhub_cli.cmake`)**: Reject directories and non-regular files in `nhub_sha256_file()` via `stat()`/`S_ISREG()` (`_stat`/`_S_IFREG` on Windows) so directory paths fail cleanly instead of returning empty-stream digests; eliminated double file hashing in `nhub-cli verify` / `inspect-release` via `equal_hex64_ci()` and widened `inspect-release` `api_url` buffer to `512` bytes, verified with unit and CLI tests.
+
 ### Added
 - **URL Path-Traversal Guard & Win32 `Open Release` Parity (`src/release.c`, `apps/nhub_studio.cpp`, `tests/test_nhub.c`)**: Hardened `nhub_valid_github_url()` against `..` traversal and bare origin URLs (`https://github.com/` / `https://api.github.com/`) with unit/release-JSON rejection tests; added Win32 `Open Release` (`ID_BTN_OPEN_RELEASE`) button and release-state reload parity on `nhub-studio` matching GTK3.
 - **Single-Source `project.conf` Versioning & Windows PE `VERSIONINFO` (`CMakeLists.txt`, `include/nhub.h`, `packaging/windows/nhub.rc.in`, `apps/nhub_studio.cpp`, `tests/test_nhub.c`, `tests/test_nhub_cli.cmake`)**: Wired `CMakeLists.txt` to read `project.conf` (`VERSION`, `PRODUCT_NAME`, `COMPANY_NAME`, `COPYRIGHT`, `LICENSE`) as the single metadata source, guarded `NHUB_VERSION_STR` in `include/nhub.h` with `#ifndef` to preserve standalone compatibility and public C ABI, attached `VS_VERSION_INFO VERSIONINFO` resources to `nhub-cli.exe` and `nhub-studio.exe` on Windows, enabled `--dump-status` parity in `WinMain` (fixing MinGW-w64 `-Werror=unused-function`), and added unit/CLI parity tests (`test_project_conf_and_version_info()` and `nhub-cli --version` vs `project.conf`).

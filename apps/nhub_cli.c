@@ -41,6 +41,17 @@ static bool is_hex64(const char *s) {
   return true;
 }
 
+static bool equal_hex64_ci(const char *a, const char *b) {
+  if (!is_hex64(a) || !is_hex64(b)) {
+    return false;
+  }
+  unsigned char diff = 0U;
+  for (size_t i = 0U; i < NHUB_SHA256_HEX_LEN; i++) {
+    diff |= (unsigned char)(tolower((unsigned char)a[i]) ^ tolower((unsigned char)b[i]));
+  }
+  return diff == 0U;
+}
+
 static const char *path_basename(const char *path) {
   if (!path) {
     return "";
@@ -244,7 +255,7 @@ int main(int argc, char **argv) {
       fprintf(stderr, "Failed to hash file: %s\n", file_path);
       return 1;
     }
-    bool verified = nhub_verify_file_sha256(file_path, expected);
+    bool verified = equal_hex64_ci(actual, expected);
     if (json_mode) {
       fputs("{\"file\":", stdout);
       json_escape_print(file_path);
@@ -537,7 +548,7 @@ int main(int argc, char **argv) {
       fprintf(stderr, "Invalid release JSON or asset not found: %s\n", asset);
       return 1;
     }
-    char api_url[256];
+    char api_url[512];
     if (!nhub_build_api_release_url(repo, info.tag_name, api_url, sizeof(api_url))) {
       fprintf(stderr, "Failed to build API URL for %s %s\n", repo, info.tag_name);
       return 1;
@@ -559,7 +570,7 @@ int main(int argc, char **argv) {
       fprintf(stderr, "Failed to hash file: %s\n", file_path);
       return 1;
     }
-    bool verified = nhub_verify_file_sha256(file_path, expected_hex);
+    bool verified = equal_hex64_ci(actual_hex, expected_hex);
     if (json_mode) {
       fputs("{\"repo\":", stdout);
       json_escape_print(repo);

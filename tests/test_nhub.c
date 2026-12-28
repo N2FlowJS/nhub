@@ -132,6 +132,9 @@ static int test_sha256_vectors_and_files(void) {
   CHECK(!nhub_lookup_sha256sums(NULL, "app.zip", found_hex));
   CHECK(!nhub_sha256_file(NULL, file_hex));
   CHECK(!nhub_sha256_file("", file_hex));
+  CHECK(!nhub_sha256_file(".", file_hex));
+  CHECK(file_hex[0] == '\0');
+  CHECK(!nhub_verify_file_sha256(".", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
   CHECK(!nhub_sha256_file("does_not_exist_nhub_xyz.bin", file_hex));
   return 0;
 }

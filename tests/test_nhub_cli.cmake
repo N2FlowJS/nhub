@@ -794,4 +794,13 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
   endif()
 endif()
 
+execute_process(COMMAND "${PROG}" sha256 "${SRC_DIR}" RESULT_VARIABLE dir_rc OUTPUT_VARIABLE dir_out ERROR_VARIABLE dir_err)
+if(dir_rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli sha256 should reject directory paths: ${dir_out}")
+endif()
+execute_process(COMMAND "${PROG}" verify "${SRC_DIR}" "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" RESULT_VARIABLE dir_vrc)
+if(dir_vrc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli verify should reject directory paths")
+endif()
+
 file(REMOVE "${sample_file}" "${sums_file}")
