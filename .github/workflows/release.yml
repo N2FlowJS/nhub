@@ -1,0 +1,99 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Build & Package (Linux x64 TGZ)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout shared nui headers
+        uses: actions/checkout@v4
+        with:
+          repository: N2FlowJS/nui
+          path: nui
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config libgtk-3-dev libfontconfig1-dev
+      - name: Configure, Build & Test
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNHUB_BUILD_STUDIO=ON -DNHUB_NUI_INCLUDE_DIR="$PWD/nui/include"
+          cmake --build build -j
+          ctest --test-dir build --output-on-failure
+      - name: Stage, Verify & Package Linux TGZ
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          if [ "$ver" = "main" ] || [ -z "$ver" ]; then
+            ver="$(awk -F= '/^VERSION=/{print $2}' project.conf)"
+          fi
+          rm -rf "nhub-${ver}-linux-x64" dist-linux
+          mkdir -p "nhub-${ver}-linux-x64" dist-linux
+          cmake --install build --prefix "$PWD/nhub-${ver}-linux-x64"
+          "./nhub-${ver}-linux-x64/bin/nhub-cli" --version
+          "./nhub-${ver}-linux-x64/bin/nhub-studio" --version
+          tar -czf "dist-linux/nhub-${ver}-linux-x64.tar.gz" "nhub-${ver}-linux-x64"
+          ls -lh dist-linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: dist-linux/*.tar.gz
+
+  build-windows:
+    name: Build & Package (Windows x64 MSVC ZIP)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout shared nui headers
+        uses: actions/checkout@v4
+        with:
+          repository: N2FlowJS/nui
+          path: nui
+      - name: Configure, Build & Test
+        shell: pwsh
+        run: |
+          cmake -S . -B build -DNHUB_BUILD_STUDIO=ON "-DNHUB_NUI_INCLUDE_DIR=$PWD\nui\include"
+          cmake --build build --config Release --parallel
+          ctest --test-dir build -C Release --output-on-failure
+      - name: Stage, Verify & Package Windows ZIP
+        shell: pwsh
+        run: |
+          $ver = "$env:GITHUB_REF_NAME" -replace '^v',''
+          if ($ver -eq "main" -or -not $ver) {
+            $ver = ((Get-Content project.conf | Where-Object { $_ -match '^VERSION=' }) -replace '^VERSION=','').Trim()
+          }
+          $stage = "nhub-$ver-windows-x64"
+          Remove-Item -Recurse -Force $stage, dist-win64 -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $stage, dist-win64 | Out-Null
+          cmake --install build --config Release --prefix "$PWD\$stage"
+          & "$stage\bin\nhub-cli.exe" --version
+          if (-not (Test-Path "$stage\bin\nhub-studio.exe")) { throw "Missing nhub-studio.exe" }
+          Compress-Archive -Path $stage -DestinationPath "dist-win64\nhub-$ver-windows-x64.zip" -Force
+          Get-ChildItem dist-win64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist-win64/*.zip
+
+  publish:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        run: cd artifacts && sha256sum *.tar.gz *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true
