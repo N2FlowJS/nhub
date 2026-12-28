@@ -102,15 +102,21 @@ bool nhub_json_parse_u64(nhub_json_cursor_t *c, uint64_t *out) {
   return true;
 }
 
+static bool match_json_literal(nhub_json_cursor_t *c, const char *kw, size_t len) {
+  if (strncmp(c->p, kw, len) == 0 && !isalnum((unsigned char)c->p[len]) && c->p[len] != '_') {
+    c->p += len;
+    return true;
+  }
+  return false;
+}
+
 bool nhub_json_parse_bool(nhub_json_cursor_t *c, bool *out) {
   nhub_json_skip_ws(c);
-  if (strncmp(c->p, "true", 4U) == 0 && !isalnum((unsigned char)c->p[4]) && c->p[4] != '_') {
-    c->p += 4;
+  if (match_json_literal(c, "true", 4U)) {
     *out = true;
     return true;
   }
-  if (strncmp(c->p, "false", 5U) == 0 && !isalnum((unsigned char)c->p[5]) && c->p[5] != '_') {
-    c->p += 5;
+  if (match_json_literal(c, "false", 5U)) {
     *out = false;
     return true;
   }
@@ -172,9 +178,9 @@ bool nhub_json_skip_value(nhub_json_cursor_t *c, int depth) {
   if (*c->p == '"') return nhub_json_parse_string(c, NULL, 0U);
   if (*c->p == '{') return skip_json_object(c, depth);
   if (*c->p == '[') return skip_json_array(c, depth);
-  if (strncmp(c->p, "true", 4U) == 0) { c->p += 4; return true; }
-  if (strncmp(c->p, "false", 5U) == 0) { c->p += 5; return true; }
-  if (strncmp(c->p, "null", 4U) == 0) { c->p += 4; return true; }
+  if (match_json_literal(c, "true", 4U)) return true;
+  if (match_json_literal(c, "false", 5U)) return true;
+  if (match_json_literal(c, "null", 4U)) return true;
   if (*c->p == '-' || isdigit((unsigned char)*c->p)) {
     if (*c->p == '-') c->p++;
     if (!isdigit((unsigned char)*c->p)) return false;

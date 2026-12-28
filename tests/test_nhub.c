@@ -132,6 +132,10 @@ static int test_sha256_vectors_and_files(void) {
       "  248D6A61D20638B8E5C026930C3E6039A33CE45964FF2167F6ECEDD419DB06C1  *./app.zip \t\r\n",
       found_hex, parsed_name, sizeof(parsed_name)));
   CHECK(strcmp(parsed_name, "app.zip") == 0);
+  CHECK(nhub_parse_sha256sums_line(
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 *.\\win-setup.exe\r\n",
+      found_hex, parsed_name, sizeof(parsed_name)));
+  CHECK(strcmp(parsed_name, "win-setup.exe") == 0);
   CHECK(!nhub_lookup_sha256sums("", "app.zip", found_hex));
   CHECK(!nhub_lookup_sha256sums("# comment only\n   \r\n", "app.zip", found_hex));
   CHECK(!nhub_lookup_sha256sums(sums, "", found_hex));
@@ -184,6 +188,12 @@ static int test_release_validators(void) {
   CHECK(!nhub_valid_github_url("https://api.github.com/repos/N2FlowJS/nbase/../../evil"));
   CHECK(!nhub_valid_github_url("https://github.com/N2FlowJS/nbase/%2e%2e/evil"));
   CHECK(!nhub_valid_github_url("https://github.com/N2FlowJS/nbase/%2E%2E/evil"));
+  CHECK(!nhub_valid_github_url("https://github.com/N2FlowJS/nbase/.%2e/evil"));
+  CHECK(!nhub_valid_github_url("https://github.com/N2FlowJS/nbase/%2E./evil"));
+  CHECK(!nhub_valid_github_url("https://github.com/N2FlowJS/nbase/%2e/evil"));
+  CHECK(!nhub_valid_github_url("https://github.com/N2FlowJS/nbase/."));
+  CHECK(!nhub_valid_github_url("https://github.com/?foo=bar"));
+  CHECK(!nhub_valid_github_url("https://github.com/N2FlowJS/nbase/%2fsecret"));
   CHECK(!nhub_valid_github_url("https://github.com/N2FlowJS/nbase/./evil"));
 
   char rel[512], dl[512], sums[512];
@@ -392,6 +402,12 @@ static int test_release_json_and_api_url(void) {
       "a.zip", &info));
   CHECK(!nhub_parse_release_json(
       "{\"tag_name\":\"v1.0.0\",\"assets\":[{\"name\":\"a.zip\",\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v1.0.0/a.zip\"}]} extra",
+      "a.zip", &info));
+  CHECK(!nhub_parse_release_json(
+      "{\"tag_name\":\"v1.0.0\",\"extra\":trueX,\"assets\":[{\"name\":\"a.zip\",\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v1.0.0/a.zip\"}]}",
+      "a.zip", &info));
+  CHECK(!nhub_parse_release_json(
+      "{\"tag_name\":\"v1.0.0\",\"extra\":null_bad,\"assets\":[{\"name\":\"a.zip\",\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v1.0.0/a.zip\"}]}",
       "a.zip", &info));
   return 0;
 }

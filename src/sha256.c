@@ -258,7 +258,7 @@ bool nhub_parse_sha256sums_line(const char *line, char out_hex[65], char *out_na
   if (*p == '*') {
     p++;
   }
-  if (p[0] == '.' && p[1] == '/') {
+  if (p[0] == '.' && (p[1] == '/' || p[1] == '\\')) {
     p += 2;
   }
 
@@ -288,12 +288,12 @@ bool nhub_lookup_sha256sums(const char *sums_text, const char *asset_name, char 
   while (*p != '\0') {
     const char *nl = strchr(p, '\n');
     size_t len = nl ? (size_t)(nl - p) : strlen(p);
-    if (len > 0U && len < 512U) {
-      char line_buf[512];
+    if (len > 0U && len < 1024U) {
+      char line_buf[1024];
       memcpy(line_buf, p, len);
       line_buf[len] = '\0';
       char hex_buf[65];
-      char name_buf[256];
+      char name_buf[512];
       if (nhub_parse_sha256sums_line(line_buf, hex_buf, name_buf, sizeof(name_buf)) &&
           strcmp(name_buf, asset_name) == 0) {
         memcpy(out_hex, hex_buf, 65U);

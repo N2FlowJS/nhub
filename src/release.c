@@ -67,6 +67,12 @@ bool nhub_valid_tag(const char *tag) {
   return true;
 }
 
+static bool is_hex_pair_ci(const char *s, char a, char b_lower) {
+  char c1 = (char)tolower((unsigned char)s[0]);
+  char c2 = (char)tolower((unsigned char)s[1]);
+  return c1 == a && c2 == b_lower;
+}
+
 bool nhub_valid_github_url(const char *url) {
   if (!url || url[0] == '\0') {
     return false;
@@ -75,13 +81,14 @@ bool nhub_valid_github_url(const char *url) {
   if (len > 512U || strstr(url, "..") != NULL || strstr(url, "/./") != NULL) {
     return false;
   }
-  for (size_t i = 0U; i + 5U < len; i++) {
+  if (len >= 2U && strcmp(url + len - 2U, "/.") == 0) {
+    return false;
+  }
+  for (size_t i = 0U; i + 2U < len; i++) {
     if (url[i] == '%' &&
-        (url[i + 1U] == '2') &&
-        (url[i + 2U] == 'e' || url[i + 2U] == 'E') &&
-        url[i + 3U] == '%' &&
-        (url[i + 4U] == '2') &&
-        (url[i + 5U] == 'e' || url[i + 5U] == 'E')) {
+        (is_hex_pair_ci(url + i + 1U, '2', 'e') ||
+         is_hex_pair_ci(url + i + 1U, '2', 'f') ||
+         is_hex_pair_ci(url + i + 1U, '5', 'c'))) {
       return false;
     }
   }
@@ -97,7 +104,7 @@ bool nhub_valid_github_url(const char *url) {
   } else {
     return false;
   }
-  if (url[origin_len] == '\0') {
+  if (url[origin_len] == '\0' || url[origin_len] == '?' || url[origin_len] == '#') {
     return false;
   }
   for (const char *p = url; *p != '\0'; p++) {
