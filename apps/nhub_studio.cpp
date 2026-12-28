@@ -1,23 +1,13 @@
 #include "nhub.h"
+#include "../src/port_probe.h"
 
 #ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
 #include <windows.h>
 #ifdef NHUB_HAS_NUI
 #include "nui_win32.hpp"
 #endif
 #else
-#include <arpa/inet.h>
-#include <errno.h>
-#include <fcntl.h>
 #include <gtk/gtk.h>
-#include <netinet/in.h>
-#include <sys/select.h>
-#include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #ifdef NHUB_HAS_NUI
@@ -77,79 +67,6 @@ std::string join_path_in_dir(const std::string &dir, const char *name) {
 bool is_regular_file_in_dir(const std::string &dir, const char *name) {
   std::string full = join_path_in_dir(dir, name);
   return is_regular_file_path(full);
-}
-
-bool is_localhost_port_open(unsigned short port) {
-  if (port == 0U) return false;
-#ifdef _WIN32
-  static bool wsa_ready = false;
-  if (!wsa_ready) {
-    WSADATA wsa;
-    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return false;
-    wsa_ready = true;
-  }
-  SOCKET fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-  if (fd == INVALID_SOCKET) return false;
-  u_long nonblock = 1;
-  ioctlsocket(fd, FIONBIO, &nonblock);
-#else
-  int fd = socket(AF_INET, SOCK_STREAM, 0);
-  if (fd < 0) return false;
-  int flags = fcntl(fd, F_GETFL, 0);
-  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) {
-    close(fd);
-    return false;
-  }
-#endif
-  struct sockaddr_in addr;
-  std::memset(&addr, 0, sizeof(addr));
-  addr.sin_family = AF_INET;
-  addr.sin_port = htons(port);
-  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-
-  bool ok = false;
-#ifdef _WIN32
-  int rc = connect(fd, reinterpret_cast<struct sockaddr *>(&addr), static_cast<int>(sizeof(addr)));
-  if (rc == 0) {
-    ok = true;
-  } else if (WSAGetLastError() == WSAEWOULDBLOCK) {
-    fd_set wfds;
-    FD_ZERO(&wfds);
-    FD_SET(fd, &wfds);
-    struct timeval tv;
-    tv.tv_sec = 0;
-    tv.tv_usec = 40000;
-    if (select(0, nullptr, &wfds, nullptr, &tv) > 0 && FD_ISSET(fd, &wfds)) {
-      int so_err = -1;
-      int slen = static_cast<int>(sizeof(so_err));
-      if (getsockopt(fd, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&so_err), &slen) == 0 && so_err == 0) {
-        ok = true;
-      }
-    }
-  }
-  closesocket(fd);
-#else
-  int rc = connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr));
-  if (rc == 0) {
-    ok = true;
-  } else if (errno == EINPROGRESS) {
-    fd_set wfds;
-    FD_ZERO(&wfds);
-    FD_SET(fd, &wfds);
-    struct timeval tv;
-    tv.tv_sec = 0;
-    tv.tv_usec = 40000;
-    if (select(fd + 1, nullptr, &wfds, nullptr, &tv) > 0 && FD_ISSET(fd, &wfds)) {
-      int so_err = -1;
-      socklen_t slen = sizeof(so_err);
-      if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &slen) == 0 && so_err == 0) {
-        ok = true;
-      }
-    }
-  }
-  close(fd);
-#endif
-  return ok;
 }
 
 bool launch_executable_detached(const std::string &exe_path) {
@@ -284,7 +201,7 @@ HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json",
       item.id = a->id;
       item.repo = a->repo;
       item.port = a->default_port;
-      item.port_open = is_localhost_port_open(item.port);
+      item.port_open = nhub_probe_localhost_port(item.port);
       item.linux_bins = a->linux_bin_count;
       item.win_bins = a->windows_bin_count;
       item.target_bins = is_windows ? a->windows_bin_count : a->linux_bin_count;
@@ -319,7 +236,7 @@ HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json",
     item.id = builtin[i].id;
     item.repo = builtin[i].repo;
     item.port = builtin[i].default_port;
-    item.port_open = is_localhost_port_open(item.port);
+    item.port_open = nhub_probe_localhost_port(item.port);
     if (item.port_open) snap.total_running++;
     std::string fallback_studio = item.id + (is_windows ? "-studio.exe" : "-studio");
     if (is_regular_file_in_dir(snap.bin_dir, fallback_studio.c_str())) {
@@ -331,6 +248,25 @@ HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json",
     snap.apps.push_back(item);
   }
   return snap;
+}
+
+bool refresh_hub_ports(HubSnapshot *snap) {
+  if (!snap) return false;
+  bool changed = false;
+  size_t running = 0U;
+  for (auto &app : snap->apps) {
+    bool open = nhub_probe_localhost_port(app.port);
+    if (open != app.port_open) {
+      app.port_open = open;
+      changed = true;
+    }
+    if (open) running++;
+  }
+  if (running != snap->total_running) {
+    snap->total_running = running;
+    changed = true;
+  }
+  return changed;
 }
 
 struct HubCliOptions {
@@ -782,6 +718,7 @@ constexpr int ID_BTN_RELOAD = 102;
 constexpr int ID_BTN_OPEN_RELEASE = 103;
 constexpr int ID_BTN_BASE = 200;
 constexpr int ID_BTN_LAUNCH_BASE = 300;
+constexpr UINT_PTR ID_TIMER_REFRESH = 401;
 
 struct WinState {
   bool dark = false;
@@ -791,6 +728,7 @@ struct WinState {
 #ifdef NHUB_HAS_NUI
   nui::win32::Win32Theme theme;
 #endif
+  std::string status_text = "Ready.";
   HWND btn_reload = nullptr;
   HWND btn_theme = nullptr;
   HWND btn_open_release = nullptr;
@@ -957,6 +895,24 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     RECT rrc = {36, y + 36, rright, y + 60};
     DrawTextA(hdc, rsum.c_str(), -1, &rrc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
   }
+  int h = rc.bottom - rc.top;
+  if (h > 40) {
+    RECT ftr = {0, h - 26, w, h};
+    FillRect(hdc, &ftr, g_win.theme.br_surface);
+    RECT fline = {0, h - 26, w, h - 25};
+    HBRUSH br_f = CreateSolidBrush(p.border);
+    FillRect(hdc, &fline, br_f);
+    DeleteObject(br_f);
+    SelectObject(hdc, g_win.theme.font_mono);
+    SetTextColor(hdc, p.text_muted);
+    RECT sl_rc = {20, h - 24, (w > 240) ? (w - 220) : (w - 20), h - 2};
+    DrawTextA(hdc, g_win.status_text.c_str(), -1, &sl_rc, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    if (w >= 400) {
+      RECT sr_rc = {w - 210, h - 24, w - 20, h - 2};
+      DrawTextA(hdc, NHUB_COMPANY_NAME "  |  " NHUB_LICENSE_NAME, -1, &sr_rc,
+                DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    }
+  }
   SelectObject(hdc, oldf);
 #else
   (void)hwnd;
@@ -981,8 +937,14 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                       reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_THEME)), nullptr, nullptr);
       rebuild_release_buttons(hwnd);
       layout_win_controls(hwnd);
+      SetTimer(hwnd, ID_TIMER_REFRESH, 3000, nullptr);
       return 0;
     }
+    case WM_TIMER:
+      if (wp == ID_TIMER_REFRESH && refresh_hub_ports(&g_win.snap)) {
+        InvalidateRect(hwnd, nullptr, TRUE);
+      }
+      return 0;
     case WM_SIZE:
       layout_win_controls(hwnd);
       InvalidateRect(hwnd, nullptr, TRUE);
@@ -992,6 +954,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (id == ID_BTN_RELOAD) {
         g_win.snap = load_hub_snapshot(g_win.opts.registry_path.c_str(), g_win.opts.bin_dir.c_str());
         g_win.release = load_release_view(g_win.opts);
+        g_win.status_text = "Reloaded registry and probed localhost service ports.";
         rebuild_release_buttons(hwnd);
         layout_win_controls(hwnd);
         InvalidateRect(hwnd, nullptr, TRUE);
@@ -1001,6 +964,8 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 #ifdef NHUB_HAS_NUI
         (void)nui::win32::open_url_safe(g_win.release.html_url.c_str());
 #endif
+        g_win.status_text = "Opened release page in browser.";
+        InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
       if (id == ID_BTN_THEME) {
@@ -1009,22 +974,27 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g_win.theme.set_dark(g_win.dark);
 #endif
         SetWindowTextW(g_win.btn_theme, g_win.dark ? L"Light" : L"Dark");
+        g_win.status_text = g_win.dark ? "Switched to Dark theme." : "Switched to Light theme.";
         InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
       if (id >= ID_BTN_BASE && static_cast<size_t>(id - ID_BTN_BASE) < g_win.snap.apps.size()) {
-        const std::string &url = g_win.snap.apps[static_cast<size_t>(id - ID_BTN_BASE)].releases_url;
+        const auto &app = g_win.snap.apps[static_cast<size_t>(id - ID_BTN_BASE)];
 #ifdef NHUB_HAS_NUI
-        (void)nui::win32::open_url_safe(url.c_str());
+        (void)nui::win32::open_url_safe(app.releases_url.c_str());
 #else
-        (void)url;
+        (void)app;
 #endif
+        g_win.status_text = "Opened " + app.id + " releases page.";
+        InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
       if (id >= ID_BTN_LAUNCH_BASE &&
           static_cast<size_t>(id - ID_BTN_LAUNCH_BASE) < g_win.snap.apps.size()) {
-        const std::string &exe = g_win.snap.apps[static_cast<size_t>(id - ID_BTN_LAUNCH_BASE)].studio_path;
-        (void)launch_executable_detached(exe);
+        const auto &app = g_win.snap.apps[static_cast<size_t>(id - ID_BTN_LAUNCH_BASE)];
+        bool ok = launch_executable_detached(app.studio_path);
+        g_win.status_text = ok ? ("Launched " + app.studio_bin + ".") : ("Failed to launch " + app.studio_bin + ".");
+        InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
       break;
@@ -1037,6 +1007,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     }
     case WM_DESTROY:
+      KillTimer(hwnd, ID_TIMER_REFRESH);
 #ifdef NHUB_HAS_NUI
       g_win.theme.destroy();
 #endif
@@ -1117,9 +1088,16 @@ struct GtkHubState {
   GtkWidget *kpi_source = nullptr;
   GtkWidget *kpi_installed = nullptr;
   GtkWidget *release_label = nullptr;
+  GtkWidget *status_label = nullptr;
   HubSnapshot snap;
   ReleaseViewState release;
 };
+
+void set_gtk_status(GtkHubState *st, const std::string &msg) {
+  if (st && st->status_label) {
+    gtk_label_set_text(GTK_LABEL(st->status_label), msg.c_str());
+  }
+}
 
 void free_g_string(gpointer data, GClosure *) {
   g_free(data);
@@ -1140,13 +1118,15 @@ void on_open_release_state(GtkButton *, gpointer data) {
   auto *st = static_cast<GtkHubState *>(data);
   if (!st || st->release.html_url.empty()) return;
   on_open_releases(nullptr, const_cast<char *>(st->release.html_url.c_str()));
+  set_gtk_status(st, "Opened release page in browser.");
 }
 
-void on_launch_app(GtkButton *, gpointer data) {
-  const char *exe = static_cast<const char *>(data);
-  if (exe && exe[0] != '\0') {
-    (void)launch_executable_detached(exe);
-  }
+void on_launch_app(GtkButton *btn, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  const char *exe = btn ? static_cast<const char *>(g_object_get_data(G_OBJECT(btn), "studio-path")) : nullptr;
+  if (!exe || exe[0] == '\0') return;
+  bool ok = launch_executable_detached(exe);
+  set_gtk_status(st, ok ? (std::string("Launched ") + exe + ".") : (std::string("Failed to launch ") + exe + "."));
 }
 
 void on_toggle_theme(GtkButton *, gpointer data) {
@@ -1156,6 +1136,7 @@ void on_toggle_theme(GtkButton *, gpointer data) {
   nui::gtk3::set_dark_mode(st->window, st->dark);
 #endif
   gtk_button_set_label(GTK_BUTTON(st->theme_btn), st->dark ? "Light" : "Dark");
+  set_gtk_status(st, st->dark ? "Switched to Dark theme." : "Switched to Light theme.");
 }
 
 void populate_apps(GtkHubState *st) {
@@ -1210,9 +1191,8 @@ void populate_apps(GtkHubState *st) {
 #else
       GtkWidget *lbtn = gtk_button_new_with_label("Launch");
 #endif
-      g_signal_connect_data(lbtn, "clicked", G_CALLBACK(on_launch_app),
-                            g_strdup(app.studio_path.c_str()), free_g_string,
-                            static_cast<GConnectFlags>(0));
+      g_object_set_data_full(G_OBJECT(lbtn), "studio-path", g_strdup(app.studio_path.c_str()), g_free);
+      g_signal_connect(lbtn, "clicked", G_CALLBACK(on_launch_app), st);
       gtk_box_pack_end(GTK_BOX(row), lbtn, FALSE, FALSE, 0);
     }
 
@@ -1231,6 +1211,15 @@ void on_reload_registry(GtkButton *, gpointer data) {
     gtk_label_set_text(GTK_LABEL(st->release_label), rsum.c_str());
   }
   populate_apps(st);
+  set_gtk_status(st, "Reloaded registry and probed localhost service ports.");
+}
+
+gboolean on_refresh_timer(gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (st && refresh_hub_ports(&st->snap)) {
+    populate_apps(st);
+  }
+  return G_SOURCE_CONTINUE;
 }
 
 }  // namespace
@@ -1353,8 +1342,30 @@ int main(int argc, char **argv) {
     gtk_box_pack_start(GTK_BOX(rcard), rrow, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(body), rcard, FALSE, FALSE, 0);
   }
+
+  GtkWidget *ftr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_container_set_border_width(GTK_CONTAINER(ftr), 8);
+#ifdef NHUB_HAS_NUI
+  gtk_style_context_add_class(gtk_widget_get_style_context(ftr), "nui-surface-muted");
+#endif
+  st.status_label = gtk_label_new("Ready.");
+  gtk_widget_set_halign(st.status_label, GTK_ALIGN_START);
+#ifdef NHUB_HAS_NUI
+  gtk_style_context_add_class(gtk_widget_get_style_context(st.status_label), "nui-text-muted");
+#endif
+  GtkWidget *ftr_dev = gtk_label_new(NHUB_COMPANY_NAME "  |  " NHUB_LICENSE_NAME);
+  gtk_widget_set_halign(ftr_dev, GTK_ALIGN_END);
+#ifdef NHUB_HAS_NUI
+  gtk_style_context_add_class(gtk_widget_get_style_context(ftr_dev), "nui-text-muted");
+#endif
+  gtk_box_pack_start(GTK_BOX(ftr), st.status_label, TRUE, TRUE, 0);
+  gtk_box_pack_end(GTK_BOX(ftr), ftr_dev, FALSE, FALSE, 0);
+  gtk_box_pack_end(GTK_BOX(root), ftr, FALSE, FALSE, 0);
+
+  guint timer_id = g_timeout_add(3000, on_refresh_timer, &st);
   gtk_widget_show_all(st.window);
   gtk_main();
+  g_source_remove(timer_id);
   return 0;
 }
 

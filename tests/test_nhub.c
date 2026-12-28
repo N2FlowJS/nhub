@@ -1,4 +1,5 @@
 #include "nhub.h"
+#include "../src/port_probe.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -443,6 +444,7 @@ int main(void) {
   if (test_update_check_and_installed_bins() != 0) return 1;
   if (test_release_json_and_api_url() != 0) return 1;
   if (test_project_conf_and_version_info() != 0) return 1;
+  CHECK(!nhub_probe_localhost_port(0U));
   printf("nhub tests passed (semver, registry, sha256, checksums, release-urls, release-json, status, version-sync verified)\n");
   return 0;
 }

@@ -1,4 +1,5 @@
 #include "nhub.h"
+#include "../src/port_probe.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -16,8 +17,8 @@ static void print_usage(void) {
   printf("  nhub-cli registry [apps.json] [--json]     Load & validate JSON app registry\n");
   printf("  nhub-cli check <app> <cur> --latest <ver> [--registry <apps.json>] [--json]\n");
   printf("                                             Check if update is available for app\n");
-  printf("  nhub-cli status <apps.json> <bin-dir> [--json]\n");
-  printf("                                             Check installed binaries in directory\n");
+  printf("  nhub-cli status [<apps.json> <bin-dir> | --registry <apps.json> --bin-dir <dir>] [--json]\n");
+  printf("                                             Check installed binaries & live localhost ports\n");
   printf("  nhub-cli cmp <a> <b> [--json]              Compare two semver strings\n");
   printf("  nhub-cli sha256 <file> [--json]            Compute SHA-256 digest of a file\n");
   printf("  nhub-cli verify <file> <hex|SHA256SUMS> [--json]\n");
@@ -173,11 +174,13 @@ static bool cli_extract_flags(
     const char **pargv,
     const char **out_reg_path,
     bool *out_json_mode,
-    const char **out_latest) {
+    const char **out_latest,
+    const char **out_bin_dir) {
   int pc = 0;
   if (out_reg_path) *out_reg_path = NULL;
   if (out_json_mode) *out_json_mode = false;
   if (out_latest) *out_latest = NULL;
+  if (out_bin_dir) *out_bin_dir = NULL;
   for (int i = 2; i < argc; i++) {
     const char *a = argv[i];
     if (out_json_mode && strcmp(a, "--json") == 0) {
@@ -194,6 +197,12 @@ static bool cli_extract_flags(
         return false;
       }
       *out_latest = argv[++i];
+    } else if (out_bin_dir && strcmp(a, "--bin-dir") == 0) {
+      if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+        fprintf(stderr, "Missing or empty value for --bin-dir\n");
+        return false;
+      }
+      *out_bin_dir = argv[++i];
     } else if (a[0] == '-') {
       fprintf(stderr, "Unknown option: %s\n", a);
       return false;
@@ -262,7 +271,7 @@ int main(int argc, char **argv) {
     bool json_mode = false;
     int pargc = 0;
     const char *pargv[1];
-    if (!cli_extract_flags(argc, argv, 0, &pargc, pargv, &reg_path, &json_mode, NULL)) {
+    if (!cli_extract_flags(argc, argv, 0, &pargc, pargv, &reg_path, &json_mode, NULL, NULL)) {
       return 1;
     }
     if (reg_path) {
@@ -325,7 +334,7 @@ int main(int argc, char **argv) {
     bool json_mode = false;
     int pargc = 0;
     const char *pargv[1];
-    if (!cli_extract_flags(argc, argv, 1, &pargc, pargv, &reg_path, &json_mode, NULL) || pargc != 1) {
+    if (!cli_extract_flags(argc, argv, 1, &pargc, pargv, &reg_path, &json_mode, NULL, NULL) || pargc != 1) {
       if (pargc != 1) fprintf(stderr, "Usage: nhub-cli info <app-id> [--registry <apps.json>] [--json]\n");
       return 1;
     }
@@ -432,7 +441,7 @@ int main(int argc, char **argv) {
     bool json_mode = false;
     int pargc = 0;
     const char *pargv[2];
-    if (!cli_extract_flags(argc, argv, 2, &pargc, pargv, &reg_path, &json_mode, NULL) || pargc < 1) {
+    if (!cli_extract_flags(argc, argv, 2, &pargc, pargv, &reg_path, &json_mode, NULL, NULL) || pargc < 1) {
       fprintf(stderr, "Invalid api-url arguments\n");
       return 1;
     }
@@ -508,7 +517,7 @@ int main(int argc, char **argv) {
     bool json_mode = false;
     int pargc = 0;
     const char *pargv[3];
-    if (!cli_extract_flags(argc, argv, 3, &pargc, pargv, &reg_path, &json_mode, NULL) || pargc != 3) {
+    if (!cli_extract_flags(argc, argv, 3, &pargc, pargv, &reg_path, &json_mode, NULL, NULL) || pargc != 3) {
       fprintf(stderr, "Invalid release parameters\n");
       return 1;
     }
@@ -606,7 +615,7 @@ int main(int argc, char **argv) {
     bool json_mode = false;
     int pargc = 0;
     const char *pargv[2];
-    if (!cli_extract_flags(argc, argv, 2, &pargc, pargv, &reg_path, &json_mode, &latest_ver) ||
+    if (!cli_extract_flags(argc, argv, 2, &pargc, pargv, &reg_path, &json_mode, &latest_ver, NULL) ||
         pargc != 2 || !latest_ver) {
       fprintf(stderr, "Usage: nhub-cli check <app> <cur> --latest <ver> [--registry <apps.json>] [--json]\n");
       return 1;
@@ -638,12 +647,33 @@ int main(int argc, char **argv) {
     }
     return 0;
   }
-  if ((argc == 4 || (argc == 5 && strcmp(argv[4], "--json") == 0)) &&
-      strcmp(argv[1], "status") == 0) {
-    const bool json_mode = (argc == 5);
+  if (argc >= 2 && strcmp(argv[1], "status") == 0) {
+    const char *reg_path = NULL;
+    const char *bin_dir = NULL;
+    bool json_mode = false;
+    int pargc = 0;
+    const char *pargv[2];
+    if (!cli_extract_flags(argc, argv, 2, &pargc, pargv, &reg_path, &json_mode, NULL, &bin_dir)) {
+      return 1;
+    }
+    if (pargc == 1) {
+      fprintf(stderr, "Usage: nhub-cli status [<apps.json> <bin-dir> | --registry <apps.json> --bin-dir <dir>] [--json]\n");
+      return 1;
+    }
+    if (pargc == 2) {
+      if (reg_path || bin_dir) {
+        fprintf(stderr, "Cannot mix positional args with --registry/--bin-dir in status\n");
+        return 1;
+      }
+      reg_path = pargv[0];
+      bin_dir = pargv[1];
+    } else {
+      if (!reg_path) reg_path = "registry/apps.json";
+      if (!bin_dir) bin_dir = ".";
+    }
     nhub_registry_t reg;
-    if (!nhub_registry_load_file(argv[2], &reg)) {
-      fprintf(stderr, "Failed to load or validate registry: %s\n", argv[2]);
+    if (!nhub_registry_load_file(reg_path, &reg)) {
+      fprintf(stderr, "Failed to load or validate registry: %s\n", reg_path);
       return 1;
     }
 #ifdef _WIN32
@@ -651,33 +681,47 @@ int main(int argc, char **argv) {
 #else
     const bool is_win = false;
 #endif
+    size_t total_installed = 0U;
+    size_t total_bins = 0U;
+    size_t total_running = 0U;
     if (json_mode) {
       fputs("{\"organization\":", stdout);
       json_escape_print(reg.organization);
       fputs(",\"bin_dir\":", stdout);
-      json_escape_print(argv[3]);
+      json_escape_print(bin_dir);
       fputs(",\"apps\":[", stdout);
       for (size_t i = 0U; i < reg.app_count; i++) {
         const nhub_registry_app_t *a = &reg.apps[i];
         size_t total = is_win ? a->windows_bin_count : a->linux_bin_count;
-        size_t found = nhub_count_installed_bins(a, argv[3], is_win);
+        size_t found = nhub_count_installed_bins(a, bin_dir, is_win);
+        bool running = nhub_probe_localhost_port(a->default_port);
+        total_installed += found;
+        total_bins += total;
+        if (running) total_running++;
         if (i > 0U) {
           putchar(',');
         }
         fputs("{\"id\":", stdout);
         json_escape_print(a->id);
-        printf(",\"installed\":%llu,\"total\":%llu}",
+        printf(",\"installed\":%llu,\"total\":%llu,\"default_port\":%u,\"running\":%s}",
                (unsigned long long)found,
-               (unsigned long long)total);
+               (unsigned long long)total,
+               (unsigned int)a->default_port,
+               running ? "true" : "false");
       }
-      fputs("]}\n", stdout);
+      printf("],\"total_installed\":%llu,\"total_bins\":%llu,\"total_running\":%llu}\n",
+             (unsigned long long)total_installed,
+             (unsigned long long)total_bins,
+             (unsigned long long)total_running);
     } else {
       for (size_t i = 0U; i < reg.app_count; i++) {
         const nhub_registry_app_t *a = &reg.apps[i];
         size_t total = is_win ? a->windows_bin_count : a->linux_bin_count;
-        size_t found = nhub_count_installed_bins(a, argv[3], is_win);
-        printf("%-8s  installed=%llu/%llu\n",
-               a->id, (unsigned long long)found, (unsigned long long)total);
+        size_t found = nhub_count_installed_bins(a, bin_dir, is_win);
+        bool running = nhub_probe_localhost_port(a->default_port);
+        printf("%-8s  installed=%llu/%llu  port=%u  running=%s\n",
+               a->id, (unsigned long long)found, (unsigned long long)total,
+               (unsigned int)a->default_port, running ? "true" : "false");
       }
     }
     nhub_registry_free(&reg);
@@ -689,7 +733,7 @@ int main(int argc, char **argv) {
     bool json_mode = false;
     int pargc = 0;
     const char *pargv[5];
-    if (!cli_extract_flags(argc, argv, 5, &pargc, pargv, &reg_path, &json_mode, NULL) || pargc != 5) {
+    if (!cli_extract_flags(argc, argv, 5, &pargc, pargv, &reg_path, &json_mode, NULL, NULL) || pargc != 5) {
       fprintf(stderr, "Invalid inspect-release arguments\n");
       return 1;
     }

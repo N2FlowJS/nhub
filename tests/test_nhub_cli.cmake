@@ -883,6 +883,55 @@ if(rc EQUAL 0)
   message(FATAL_ERROR "Expected missing --registry file rejection")
 endif()
 
+execute_process(COMMAND "${PROG}" status "${cust_reg}" "${cust_dir}" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0
+   OR NOT out MATCHES "\"total_installed\":"
+   OR NOT out MATCHES "\"total_running\":"
+   OR NOT out MATCHES "\"default_port\":9090"
+   OR NOT out MATCHES "\"running\":")
+  file(REMOVE_RECURSE "${cust_dir}")
+  message(FATAL_ERROR "nhub-cli status --json extended fields failed (${rc}): ${out}")
+endif()
+
+execute_process(COMMAND "${PROG}" status --registry "${cust_reg}" --bin-dir "${cust_dir}" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"id\":\"nhub\"")
+  file(REMOVE_RECURSE "${cust_dir}")
+  message(FATAL_ERROR "nhub-cli status --registry --bin-dir failed (${rc}): ${out}")
+endif()
+
+execute_process(COMMAND "${PROG}" status --registry "${cust_reg}" --bin-dir RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  file(REMOVE_RECURSE "${cust_dir}")
+  message(FATAL_ERROR "Expected missing --bin-dir value rejection in status")
+endif()
+
+find_program(NHUB_CLI_PY3 python3)
+if(NHUB_CLI_PY3 AND NOT WIN32)
+  set(cli_probe_reg "${CMAKE_CURRENT_BINARY_DIR}/nhub_cli_probe_apps.json")
+  execute_process(
+    COMMAND "${NHUB_CLI_PY3}" -c
+      "import json,pathlib,socket,subprocess,sys; prog,reg=sys.argv[1],sys.argv[2]; s1=socket.socket(); s1.bind(('127.0.0.1',0)); s1.listen(1); p1=s1.getsockname()[1]; s2=socket.socket(); s2.bind(('127.0.0.1',0)); p2=s2.getsockname()[1]; s2.close(); pathlib.Path(reg).write_text(json.dumps({'organization':'N2FlowJS','apps':[{'id':'liveapp','repo':'N2FlowJS/nbase','default_port':p1},{'id':'downapp','repo':'N2FlowJS/nflow','default_port':p2}]})); r=subprocess.run([prog,'status','--registry',reg,'--bin-dir',str(pathlib.Path(reg).parent),'--json'],check=True,capture_output=True,text=True); s1.close(); sys.stdout.write(r.stdout)"
+      "${PROG}" "${cli_probe_reg}"
+    RESULT_VARIABLE rc_probe
+    OUTPUT_VARIABLE out_probe
+    ERROR_VARIABLE err_probe
+  )
+  file(REMOVE "${cli_probe_reg}")
+  if(NOT rc_probe EQUAL 0)
+    file(REMOVE_RECURSE "${cust_dir}")
+    message(FATAL_ERROR "nhub-cli status live port probe failed (${rc_probe}): ${err_probe}")
+  endif()
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+    string(JSON cli_tot_run GET "${out_probe}" total_running)
+    string(JSON cli_live_run GET "${out_probe}" apps 0 running)
+    string(JSON cli_down_run GET "${out_probe}" apps 1 running)
+    if(NOT cli_tot_run EQUAL 1 OR NOT cli_live_run OR cli_down_run)
+      file(REMOVE_RECURSE "${cust_dir}")
+      message(FATAL_ERROR "Unexpected nhub-cli status port probe JSON: ${out_probe}")
+    endif()
+  endif()
+endif()
+
 file(REMOVE_RECURSE "${cust_dir}")
 
 file(REMOVE "${sample_file}" "${sums_file}")
