@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Installed `bin_dir` Auto-Discovery, Single-Pass Hashing & Win64 Format Portability in `nhub-studio` (`apps/nhub_studio.cpp`, `tests/test_nhub_studio.cmake`)**: Added `resolve_default_bin_dir()` so launching `nhub-studio` from an installed prefix without `--bin-dir` inspects sibling binaries in `executable_dir()` alongside `../share/nhub/apps.json`; eliminated double file hashing on `--verify-file` via `equal_hex64_ci()` matching `nhub-cli`; unified `--help`/`--version` printing across Win32 `WinMain` and Linux `main`; switched `print_hub_status_json()` `%zu` specifiers to `%llu` for zero-warning MinGW-w64 compilation; and expanded `nhub_studio_smoke` to verify automatic installed-binary discovery (`total_installed:2`).
 - **Regular-File Guard in `nhub_sha256_file()` & Single-Pass CLI Verification (`src/sha256.c`, `apps/nhub_cli.c`, `tests/test_nhub.c`, `tests/test_nhub_cli.cmake`)**: Reject directories and non-regular files in `nhub_sha256_file()` via `stat()`/`S_ISREG()` (`_stat`/`_S_IFREG` on Windows) so directory paths fail cleanly instead of returning empty-stream digests; eliminated double file hashing in `nhub-cli verify` / `inspect-release` via `equal_hex64_ci()` and widened `inspect-release` `api_url` buffer to `512` bytes, verified with unit and CLI tests.
 
 ### Added

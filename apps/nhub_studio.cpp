@@ -16,6 +16,7 @@
 #endif
 #endif
 
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -116,6 +117,14 @@ std::string resolve_default_registry_path() {
   return "registry/apps.json";
 }
 
+std::string resolve_default_bin_dir() {
+  std::string exe_dir = executable_dir();
+  if (!exe_dir.empty()) {
+    return exe_dir;
+  }
+  return ".";
+}
+
 std::string join_names(const std::vector<std::string> &items) {
   std::string out;
   for (size_t i = 0U; i < items.size(); i++) {
@@ -197,6 +206,7 @@ struct HubCliOptions {
   std::string checksums_path;
   std::string verify_file_path;
   bool custom_registry = false;
+  bool custom_bin_dir = false;
   bool dump_status = false;
   bool show_help = false;
   bool show_version = false;
@@ -240,6 +250,20 @@ bool read_text_file_bounded(const std::string &path, size_t max_bytes, std::stri
   bool ok = !std::ferror(fp);
   std::fclose(fp);
   return ok;
+}
+
+bool equal_hex64_ci(const char *a, const char *b) {
+  if (!a || !b || std::strlen(a) != NHUB_SHA256_HEX_LEN || std::strlen(b) != NHUB_SHA256_HEX_LEN) {
+    return false;
+  }
+  unsigned char diff = 0U;
+  for (size_t i = 0U; i < NHUB_SHA256_HEX_LEN; i++) {
+    auto ca = static_cast<unsigned char>(a[i]);
+    auto cb = static_cast<unsigned char>(b[i]);
+    if (!std::isxdigit(ca) || !std::isxdigit(cb)) return false;
+    diff |= static_cast<unsigned char>(std::tolower(ca) ^ std::tolower(cb));
+  }
+  return diff == 0U;
 }
 
 ReleaseViewState load_release_view(const HubCliOptions &opts) {
@@ -310,7 +334,7 @@ ReleaseViewState load_release_view(const HubCliOptions &opts) {
     }
     rv.actual_sha256 = actual;
     if (!rv.expected_sha256.empty()) {
-      rv.status = nhub_verify_file_sha256(opts.verify_file_path.c_str(), rv.expected_sha256.c_str())
+      rv.status = equal_hex64_ci(actual, rv.expected_sha256.c_str())
                       ? "verified"
                       : "mismatch";
     } else {
@@ -375,6 +399,7 @@ bool parse_hub_args(int argc, char **argv, HubCliOptions *opts) {
         return false;
       }
       opts->bin_dir = val;
+      opts->custom_bin_dir = true;
     } else if (std::strcmp(arg, "--registry") == 0) {
       if (i + 1 >= argc) {
         std::fprintf(stderr, "Missing value for --registry\n");
@@ -451,7 +476,22 @@ bool parse_hub_args(int argc, char **argv, HubCliOptions *opts) {
   if (!opts->custom_registry) {
     opts->registry_path = resolve_default_registry_path();
   }
+  if (!opts->custom_bin_dir) {
+    opts->bin_dir = resolve_default_bin_dir();
+  }
   return true;
+}
+
+void print_studio_usage(const char *prog) {
+  std::printf(
+      "nhub-studio v%s\n"
+      "Usage: %s [apps.json | --registry <apps.json>] [--bin-dir <dir>] [--dump-status]\n"
+      "          [--release-json <file>] [--asset <name>] [--checksums <SHA256SUMS>] [--verify-file <file>]\n",
+      NHUB_VERSION_STR, prog ? prog : "nhub-studio");
+}
+
+void print_studio_version(void) {
+  std::printf("nhub-studio %s\n", NHUB_VERSION_STR);
 }
 
 std::string json_escape(const std::string &s) {
@@ -494,8 +534,6 @@ std::string json_escape(const std::string &s) {
   return out;
 }
 
-std::string json_escape(const std::string &s);
-
 std::string format_app_detail(const AppViewItem &app) {
   std::string detail = app.description;
   if (app.target_bins > 0U) {
@@ -529,28 +567,28 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
   std::string esc_src = json_escape(snap.source);
   std::string esc_bin = json_escape(snap.bin_dir);
   std::printf(
-      "{\"organization\":\"%s\",\"source\":\"%s\",\"bin_dir\":\"%s\",\"app_count\":%zu,"
-      "\"total_installed\":%zu,\"total_bins\":%zu,\"apps\":[",
+      "{\"organization\":\"%s\",\"source\":\"%s\",\"bin_dir\":\"%s\",\"app_count\":%llu,"
+      "\"total_installed\":%llu,\"total_bins\":%llu,\"apps\":[",
       esc_org.c_str(),
       esc_src.c_str(),
       esc_bin.c_str(),
-      snap.apps.size(),
-      snap.total_installed,
-      snap.total_bins);
+      static_cast<unsigned long long>(snap.apps.size()),
+      static_cast<unsigned long long>(snap.total_installed),
+      static_cast<unsigned long long>(snap.total_bins));
   for (size_t i = 0U; i < snap.apps.size(); i++) {
     const auto &a = snap.apps[i];
     std::string esc_id = json_escape(a.id);
     std::string esc_repo = json_escape(a.repo);
     std::printf(
         "%s{\"id\":\"%s\",\"repo\":\"%s\",\"port\":%u,"
-        "\"installed_bins\":%zu,\"target_bins\":%zu,\"missing_bins\":%zu,\"installed\":",
+        "\"installed_bins\":%llu,\"target_bins\":%llu,\"missing_bins\":%llu,\"installed\":",
         i == 0U ? "" : ",",
         esc_id.c_str(),
         esc_repo.c_str(),
         static_cast<unsigned>(a.port),
-        a.installed_bins,
-        a.target_bins,
-        a.missing_names.size());
+        static_cast<unsigned long long>(a.installed_bins),
+        static_cast<unsigned long long>(a.target_bins),
+        static_cast<unsigned long long>(a.missing_names.size()));
     print_json_str_array(a.installed_names);
     std::printf(",\"missing\":");
     print_json_str_array(a.missing_names);
@@ -842,8 +880,14 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     }
   } else {
     opts.registry_path = resolve_default_registry_path();
+    opts.bin_dir = resolve_default_bin_dir();
   }
-  if (opts.show_help || opts.show_version) {
+  if (opts.show_help) {
+    print_studio_usage((__argc > 0 && __argv && __argv[0]) ? __argv[0] : "nhub-studio");
+    return 0;
+  }
+  if (opts.show_version) {
+    print_studio_version();
     return 0;
   }
   if (opts.dump_status) {
@@ -983,15 +1027,11 @@ int main(int argc, char **argv) {
     return 1;
   }
   if (opts.show_help) {
-    std::printf(
-        "nhub-studio v%s\n"
-        "Usage: %s [apps.json | --registry <apps.json>] [--bin-dir <dir>] [--dump-status]\n"
-        "          [--release-json <file>] [--asset <name>] [--checksums <SHA256SUMS>] [--verify-file <file>]\n",
-        NHUB_VERSION_STR, argv[0]);
+    print_studio_usage(argv[0]);
     return 0;
   }
   if (opts.show_version) {
-    std::printf("nhub-studio %s\n", NHUB_VERSION_STR);
+    print_studio_version();
     return 0;
   }
   if (opts.dump_status) {
