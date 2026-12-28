@@ -167,3 +167,62 @@ endif()
 if(NOT OUT_ESC MATCHES "\\\\\"quoted\\\\\"_apps\\.json")
   message(FATAL_ERROR "Expected escaped registry path in --dump-status output: ${OUT_ESC}")
 endif()
+
+# Release & Checksum Viewer headless tests (verified match + tampered mismatch + invalid --asset)
+set(RV_DIR "${CMAKE_CURRENT_BINARY_DIR}/nhub_studio_release_test")
+file(REMOVE_RECURSE "${RV_DIR}")
+file(MAKE_DIRECTORY "${RV_DIR}")
+set(RV_ASSET_FILE "${RV_DIR}/nbase-linux.tar.gz")
+file(WRITE "${RV_ASSET_FILE}" "hello-nbase")
+file(SHA256 "${RV_ASSET_FILE}" RV_HEX)
+set(RV_SUMS_FILE "${RV_DIR}/SHA256SUMS.txt")
+file(WRITE "${RV_SUMS_FILE}" "${RV_HEX}  nbase-linux.tar.gz\n")
+set(RV_JSON_FILE "${RV_DIR}/release.json")
+file(WRITE "${RV_JSON_FILE}" "{\"tag_name\":\"v1.2.3\",\"draft\":false,\"prerelease\":false,\"html_url\":\"https://github.com/N2FlowJS/nbase/releases/tag/v1.2.3\",\"assets\":[{\"name\":\"nbase-linux.tar.gz\",\"size\":11,\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v1.2.3/nbase-linux.tar.gz\"},{\"name\":\"SHA256SUMS.txt\",\"size\":84,\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v1.2.3/SHA256SUMS.txt\"}]}")
+
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json"
+          --release-json "${RV_JSON_FILE}"
+          --asset "nbase-linux.tar.gz"
+          --checksums "${RV_SUMS_FILE}"
+          --verify-file "${RV_ASSET_FILE}"
+          --dump-status
+  RESULT_VARIABLE RC_RV_OK
+  OUTPUT_VARIABLE OUT_RV_OK
+  ERROR_VARIABLE ERR_RV_OK
+)
+if(NOT RC_RV_OK EQUAL 0)
+  file(REMOVE_RECURSE "${RV_DIR}")
+  message(FATAL_ERROR "nhub-studio release verify test failed (${RC_RV_OK}): ${ERR_RV_OK}")
+endif()
+if(NOT OUT_RV_OK MATCHES "\"tag\":\"v1\\.2\\.3\"" OR NOT OUT_RV_OK MATCHES "\"status\":\"verified\"" OR NOT OUT_RV_OK MATCHES "\"asset_size\":11")
+  file(REMOVE_RECURSE "${RV_DIR}")
+  message(FATAL_ERROR "Unexpected release verify JSON: ${OUT_RV_OK}")
+endif()
+
+# Tampered file should report status=mismatch
+file(WRITE "${RV_ASSET_FILE}" "tampered-nbase")
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json"
+          --release-json "${RV_JSON_FILE}"
+          --asset "nbase-linux.tar.gz"
+          --checksums "${RV_SUMS_FILE}"
+          --verify-file "${RV_ASSET_FILE}"
+          --dump-status
+  RESULT_VARIABLE RC_RV_BAD
+  OUTPUT_VARIABLE OUT_RV_BAD
+  ERROR_VARIABLE ERR_RV_BAD
+)
+file(REMOVE_RECURSE "${RV_DIR}")
+if(NOT RC_RV_BAD EQUAL 0 OR NOT OUT_RV_BAD MATCHES "\"status\":\"mismatch\"")
+  message(FATAL_ERROR "Expected status=mismatch for tampered file (${RC_RV_BAD}): ${OUT_RV_BAD} ${ERR_RV_BAD}")
+endif()
+
+execute_process(
+  COMMAND "${PROG}" --asset "../evil"
+  RESULT_VARIABLE RC_BAD_ASSET
+  ERROR_VARIABLE ERR_BAD_ASSET
+)
+if(RC_BAD_ASSET EQUAL 0 OR NOT ERR_BAD_ASSET MATCHES "Invalid --asset name")
+  message(FATAL_ERROR "Expected invalid --asset rejection: ${RC_BAD_ASSET} ${ERR_BAD_ASSET}")
+endif()

@@ -132,10 +132,163 @@ HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json",
 struct HubCliOptions {
   std::string registry_path = "registry/apps.json";
   std::string bin_dir = ".";
+  std::string release_json_path;
+  std::string asset_name;
+  std::string checksums_path;
+  std::string verify_file_path;
   bool dump_status = false;
   bool show_help = false;
   bool show_version = false;
 };
+
+struct ReleaseViewState {
+  bool active = false;
+  bool parsed = false;
+  bool draft = false;
+  bool prerelease = false;
+  uint64_t asset_size = 0U;
+  std::string tag;
+  std::string asset;
+  std::string html_url;
+  std::string download_url;
+  std::string checksums_url;
+  std::string expected_sha256;
+  std::string actual_sha256;
+  std::string status = "none"; /* none | pending | expected | hashed | verified | mismatch | error */
+  std::string error;
+};
+
+bool read_text_file_bounded(const std::string &path, size_t max_bytes, std::string *out_text) {
+  if (!out_text || path.empty()) return false;
+  FILE *fp = std::fopen(path.c_str(), "rb");
+  if (!fp) return false;
+  out_text->clear();
+  char buf[4096];
+  size_t total = 0U;
+  while (true) {
+    size_t n = std::fread(buf, 1U, sizeof(buf), fp);
+    if (n == 0U) break;
+    if (total + n > max_bytes) {
+      std::fclose(fp);
+      out_text->clear();
+      return false;
+    }
+    out_text->append(buf, n);
+    total += n;
+  }
+  bool ok = !std::ferror(fp);
+  std::fclose(fp);
+  return ok;
+}
+
+ReleaseViewState load_release_view(const HubCliOptions &opts) {
+  ReleaseViewState rv;
+  if (opts.release_json_path.empty() && opts.checksums_path.empty() && opts.verify_file_path.empty()) {
+    return rv;
+  }
+  rv.active = true;
+  rv.asset = opts.asset_name;
+  rv.status = "pending";
+
+  if (!opts.release_json_path.empty()) {
+    if (opts.asset_name.empty()) {
+      rv.status = "error";
+      rv.error = "missing --asset for --release-json";
+      return rv;
+    }
+    std::string json;
+    if (!read_text_file_bounded(opts.release_json_path, 4U * 1024U * 1024U, &json)) {
+      rv.status = "error";
+      rv.error = "failed to read release json";
+      return rv;
+    }
+    nhub_release_info_t info;
+    if (!nhub_parse_release_json(json.c_str(), opts.asset_name.c_str(), &info)) {
+      rv.status = "error";
+      rv.error = "invalid release json or asset not found";
+      return rv;
+    }
+    rv.parsed = true;
+    rv.tag = info.tag_name;
+    rv.html_url = info.html_url;
+    rv.download_url = info.download_url;
+    rv.checksums_url = info.checksums_url;
+    rv.asset_size = info.asset_size;
+    rv.draft = info.draft;
+    rv.prerelease = info.prerelease;
+  }
+
+  if (!opts.checksums_path.empty()) {
+    if (opts.asset_name.empty()) {
+      rv.status = "error";
+      rv.error = "missing --asset for --checksums";
+      return rv;
+    }
+    std::string sums;
+    if (!read_text_file_bounded(opts.checksums_path, 1U * 1024U * 1024U, &sums)) {
+      rv.status = "error";
+      rv.error = "failed to read checksums file";
+      return rv;
+    }
+    char hex[65];
+    if (!nhub_lookup_sha256sums(sums.c_str(), opts.asset_name.c_str(), hex)) {
+      rv.status = "error";
+      rv.error = "asset checksum not found";
+      return rv;
+    }
+    rv.expected_sha256 = hex;
+    rv.status = "expected";
+  }
+
+  if (!opts.verify_file_path.empty()) {
+    char actual[65];
+    if (!nhub_sha256_file(opts.verify_file_path.c_str(), actual)) {
+      rv.status = "error";
+      rv.error = "failed to hash verify file";
+      return rv;
+    }
+    rv.actual_sha256 = actual;
+    if (!rv.expected_sha256.empty()) {
+      rv.status = nhub_verify_file_sha256(opts.verify_file_path.c_str(), rv.expected_sha256.c_str())
+                      ? "verified"
+                      : "mismatch";
+    } else {
+      rv.status = "hashed";
+    }
+  }
+  return rv;
+}
+
+std::string format_release_summary(const ReleaseViewState &rv) {
+  if (!rv.active) return "";
+  std::string out;
+  if (!rv.tag.empty()) {
+    out += "tag=" + rv.tag;
+    if (rv.draft) out += " [draft]";
+    if (rv.prerelease) out += " [prerelease]";
+  }
+  if (!rv.asset.empty()) {
+    if (!out.empty()) out += "  ";
+    out += "asset=" + rv.asset;
+    if (rv.asset_size > 0U) {
+      out += " (" + std::to_string(rv.asset_size) + " B)";
+    }
+  }
+  if (!rv.expected_sha256.empty()) {
+    if (!out.empty()) out += "  ";
+    out += "expected=" + rv.expected_sha256.substr(0U, 12) + "...";
+  }
+  if (!rv.actual_sha256.empty()) {
+    if (!out.empty()) out += "  ";
+    out += "actual=" + rv.actual_sha256.substr(0U, 12) + "...";
+  }
+  if (!out.empty()) out += "  ";
+  out += "status=" + rv.status;
+  if (!rv.error.empty()) {
+    out += " (" + rv.error + ")";
+  }
+  return out;
+}
 
 bool parse_hub_args(int argc, char **argv, HubCliOptions *opts) {
   if (!opts) return false;
@@ -173,6 +326,50 @@ bool parse_hub_args(int argc, char **argv, HubCliOptions *opts) {
       }
       opts->registry_path = val;
       got_positional_registry = true;
+    } else if (std::strcmp(arg, "--release-json") == 0) {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "Missing value for --release-json\n");
+        return false;
+      }
+      const char *val = argv[++i];
+      if (val[0] == '\0') {
+        std::fprintf(stderr, "Empty --release-json is not allowed\n");
+        return false;
+      }
+      opts->release_json_path = val;
+    } else if (std::strcmp(arg, "--asset") == 0) {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "Missing value for --asset\n");
+        return false;
+      }
+      const char *val = argv[++i];
+      if (!nhub_valid_asset_name(val)) {
+        std::fprintf(stderr, "Invalid --asset name: %s\n", val);
+        return false;
+      }
+      opts->asset_name = val;
+    } else if (std::strcmp(arg, "--checksums") == 0) {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "Missing value for --checksums\n");
+        return false;
+      }
+      const char *val = argv[++i];
+      if (val[0] == '\0') {
+        std::fprintf(stderr, "Empty --checksums is not allowed\n");
+        return false;
+      }
+      opts->checksums_path = val;
+    } else if (std::strcmp(arg, "--verify-file") == 0) {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "Missing value for --verify-file\n");
+        return false;
+      }
+      const char *val = argv[++i];
+      if (val[0] == '\0') {
+        std::fprintf(stderr, "Empty --verify-file is not allowed\n");
+        return false;
+      }
+      opts->verify_file_path = val;
     } else if (arg[0] == '-') {
       std::fprintf(stderr, "Unknown option: %s\n", arg);
       return false;
@@ -261,7 +458,7 @@ void print_json_str_array(const std::vector<std::string> &items) {
   std::printf("]");
 }
 
-void print_hub_status_json(const HubSnapshot &snap) {
+void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv = nullptr) {
   std::string esc_org = json_escape(snap.organization);
   std::string esc_src = json_escape(snap.source);
   std::string esc_bin = json_escape(snap.bin_dir);
@@ -293,7 +490,31 @@ void print_hub_status_json(const HubSnapshot &snap) {
     print_json_str_array(a.missing_names);
     std::printf("}");
   }
-  std::printf("]}\n");
+  std::printf("]");
+  if (rv && rv->active) {
+    std::string esc_tag = json_escape(rv->tag);
+    std::string esc_asset = json_escape(rv->asset);
+    std::string esc_status = json_escape(rv->status);
+    std::string esc_exp = json_escape(rv->expected_sha256);
+    std::string esc_act = json_escape(rv->actual_sha256);
+    std::string esc_err = json_escape(rv->error);
+    std::string esc_url = json_escape(rv->html_url);
+    std::printf(
+        ",\"release\":{\"tag\":\"%s\",\"asset\":\"%s\",\"asset_size\":%llu,"
+        "\"draft\":%s,\"prerelease\":%s,\"expected_sha256\":\"%s\","
+        "\"actual_sha256\":\"%s\",\"status\":\"%s\",\"html_url\":\"%s\",\"error\":\"%s\"}",
+        esc_tag.c_str(),
+        esc_asset.c_str(),
+        static_cast<unsigned long long>(rv->asset_size),
+        rv->draft ? "true" : "false",
+        rv->prerelease ? "true" : "false",
+        esc_exp.c_str(),
+        esc_act.c_str(),
+        esc_status.c_str(),
+        esc_url.c_str(),
+        esc_err.c_str());
+  }
+  std::printf("}\n");
 }
 
 }  // namespace
@@ -311,6 +532,7 @@ struct WinState {
   std::string registry_path = "registry/apps.json";
   std::string bin_dir = ".";
   HubSnapshot snap;
+  ReleaseViewState release;
 #ifdef NHUB_HAS_NUI
   nui::win32::Win32Theme theme;
 #endif
@@ -431,6 +653,18 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     DrawTextA(hdc, detail.c_str(), -1, &drc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
     y += 92;
   }
+  if (g_win.release.active) {
+    RECT rcard = {20, y, w - 20, y + 68};
+    nui::win32::draw_card(hdc, rcard, p);
+    SelectObject(hdc, g_win.theme.font_bold);
+    SetTextColor(hdc, p.accent_text);
+    TextOutA(hdc, 36, y + 12, "Release & Checksum Verification", 31);
+    SelectObject(hdc, g_win.theme.font_mono);
+    SetTextColor(hdc, g_win.release.status == "mismatch" || g_win.release.status == "error" ? RGB(200, 48, 48) : p.text);
+    std::string rsum = format_release_summary(g_win.release);
+    RECT rrc = {36, y + 36, w - 36, y + 60};
+    DrawTextA(hdc, rsum.c_str(), -1, &rrc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+  }
   SelectObject(hdc, oldf);
 #else
   (void)hwnd;
@@ -524,6 +758,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
   g_win.registry_path = opts.registry_path;
   g_win.bin_dir = opts.bin_dir;
   g_win.snap = load_hub_snapshot(g_win.registry_path.c_str(), g_win.bin_dir.c_str());
+  g_win.release = load_release_view(opts);
   WNDCLASSW wc = {};
   wc.lpfnWndProc = hub_wndproc;
   wc.hInstance = hInst;
@@ -564,6 +799,7 @@ struct GtkHubState {
   GtkWidget *kpi_source = nullptr;
   GtkWidget *kpi_installed = nullptr;
   HubSnapshot snap;
+  ReleaseViewState release;
 };
 
 void on_open_releases(GtkButton *, gpointer data) {
@@ -648,7 +884,8 @@ int main(int argc, char **argv) {
   if (opts.show_help) {
     std::printf(
         "nhub-studio v%s\n"
-        "Usage: %s [apps.json | --registry <apps.json>] [--bin-dir <dir>] [--dump-status]\n",
+        "Usage: %s [apps.json | --registry <apps.json>] [--bin-dir <dir>] [--dump-status]\n"
+        "          [--release-json <file>] [--asset <name>] [--checksums <SHA256SUMS>] [--verify-file <file>]\n",
         NHUB_VERSION_STR, argv[0]);
     return 0;
   }
@@ -658,7 +895,8 @@ int main(int argc, char **argv) {
   }
   if (opts.dump_status) {
     HubSnapshot snap = load_hub_snapshot(opts.registry_path.c_str(), opts.bin_dir.c_str());
-    print_hub_status_json(snap);
+    ReleaseViewState rv = load_release_view(opts);
+    print_hub_status_json(snap, &rv);
     return 0;
   }
 
@@ -671,6 +909,7 @@ int main(int argc, char **argv) {
   st.registry_path = opts.registry_path;
   st.bin_dir = opts.bin_dir;
   st.snap = load_hub_snapshot(st.registry_path.c_str(), st.bin_dir.c_str());
+  st.release = load_release_view(opts);
 
   st.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   gtk_window_set_title(GTK_WINDOW(st.window), "nhub — N2FlowJS Hub v" NHUB_VERSION_STR);
@@ -730,6 +969,35 @@ int main(int argc, char **argv) {
   gtk_box_pack_start(GTK_BOX(body), st.apps_box, TRUE, TRUE, 0);
 
   populate_apps(&st);
+  if (st.release.active) {
+    std::string rtitle = "Release & Checksum Verification";
+#ifdef NHUB_HAS_NUI
+    GtkWidget *rcard = nui::gtk3::make_card(rtitle.c_str());
+#else
+    GtkWidget *rcard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    GtkWidget *rh = gtk_label_new(rtitle.c_str());
+    gtk_widget_set_halign(rh, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(rcard), rh, FALSE, FALSE, 0);
+#endif
+    GtkWidget *rrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    std::string rsum = format_release_summary(st.release);
+    GtkWidget *rlabel = gtk_label_new(rsum.c_str());
+    gtk_label_set_line_wrap(GTK_LABEL(rlabel), TRUE);
+    gtk_widget_set_halign(rlabel, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(rrow), rlabel, TRUE, TRUE, 0);
+    if (!st.release.html_url.empty()) {
+#ifdef NHUB_HAS_NUI
+      GtkWidget *rbtn = nui::gtk3::make_primary_button("Open Release");
+#else
+      GtkWidget *rbtn = gtk_button_new_with_label("Open Release");
+#endif
+      g_signal_connect(rbtn, "clicked", G_CALLBACK(on_open_releases),
+                       const_cast<char *>(st.release.html_url.c_str()));
+      gtk_box_pack_end(GTK_BOX(rrow), rbtn, FALSE, FALSE, 0);
+    }
+    gtk_box_pack_start(GTK_BOX(rcard), rrow, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(body), rcard, FALSE, FALSE, 0);
+  }
   gtk_widget_show_all(st.window);
   gtk_main();
   return 0;
