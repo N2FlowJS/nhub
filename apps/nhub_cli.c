@@ -1,4 +1,9 @@
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "nhub.h"
+#include "../src/app_probe.h"
 #include "../src/port_probe.h"
 
 #include <ctype.h>
@@ -651,6 +656,9 @@ int main(int argc, char **argv) {
     const char *reg_path = NULL;
     const char *bin_dir = NULL;
     bool json_mode = false;
+    bool allow_prefix_fallback = false;
+    char auto_reg[1200];
+    char auto_bin[1024];
     int pargc = 0;
     const char *pargv[2];
     if (!cli_extract_flags(argc, argv, 2, &pargc, pargv, &reg_path, &json_mode, NULL, &bin_dir)) {
@@ -668,8 +676,18 @@ int main(int argc, char **argv) {
       reg_path = pargv[0];
       bin_dir = pargv[1];
     } else {
-      if (!reg_path) reg_path = "registry/apps.json";
-      if (!bin_dir) bin_dir = ".";
+      if (!reg_path) {
+        nhub_probe_default_registry(auto_reg, sizeof(auto_reg));
+        reg_path = auto_reg;
+      }
+      if (!bin_dir) {
+        allow_prefix_fallback = true;
+        if (nhub_probe_executable_dir(auto_bin, sizeof(auto_bin))) {
+          bin_dir = auto_bin;
+        } else {
+          bin_dir = ".";
+        }
+      }
     }
     nhub_registry_t reg;
     if (!nhub_registry_load_file(reg_path, &reg)) {
@@ -693,7 +711,14 @@ int main(int argc, char **argv) {
       for (size_t i = 0U; i < reg.app_count; i++) {
         const nhub_registry_app_t *a = &reg.apps[i];
         size_t total = is_win ? a->windows_bin_count : a->linux_bin_count;
-        size_t found = nhub_count_installed_bins(a, bin_dir, is_win);
+        char app_dir[1200];
+        nhub_probe_resolve_app_bin_dir(
+            a, bin_dir, is_win, allow_prefix_fallback, app_dir, sizeof(app_dir));
+        size_t found = 0U;
+        char studio_bin[64], daemon_bin[64];
+        nhub_probe_app_roles(
+            a, app_dir, is_win, &found,
+            studio_bin, sizeof(studio_bin), daemon_bin, sizeof(daemon_bin));
         bool running = nhub_probe_localhost_port(a->default_port);
         total_installed += found;
         total_bins += total;
@@ -703,11 +728,18 @@ int main(int argc, char **argv) {
         }
         fputs("{\"id\":", stdout);
         json_escape_print(a->id);
-        printf(",\"installed\":%llu,\"total\":%llu,\"default_port\":%u,\"running\":%s}",
+        printf(",\"installed\":%llu,\"total\":%llu,\"default_port\":%u,\"running\":%s",
                (unsigned long long)found,
                (unsigned long long)total,
                (unsigned int)a->default_port,
                running ? "true" : "false");
+        fputs(",\"daemon_bin\":", stdout);
+        json_escape_print(daemon_bin);
+        printf(",\"daemon_ready\":%s,\"studio_bin\":", daemon_bin[0] ? "true" : "false");
+        json_escape_print(studio_bin);
+        printf(",\"studio_ready\":%s,\"resolved_bin_dir\":", studio_bin[0] ? "true" : "false");
+        json_escape_print(app_dir);
+        putchar('}');
       }
       printf("],\"total_installed\":%llu,\"total_bins\":%llu,\"total_running\":%llu}\n",
              (unsigned long long)total_installed,
@@ -717,11 +749,20 @@ int main(int argc, char **argv) {
       for (size_t i = 0U; i < reg.app_count; i++) {
         const nhub_registry_app_t *a = &reg.apps[i];
         size_t total = is_win ? a->windows_bin_count : a->linux_bin_count;
-        size_t found = nhub_count_installed_bins(a, bin_dir, is_win);
+        char app_dir[1200];
+        nhub_probe_resolve_app_bin_dir(
+            a, bin_dir, is_win, allow_prefix_fallback, app_dir, sizeof(app_dir));
+        size_t found = 0U;
+        char studio_bin[64], daemon_bin[64];
+        nhub_probe_app_roles(
+            a, app_dir, is_win, &found,
+            studio_bin, sizeof(studio_bin), daemon_bin, sizeof(daemon_bin));
         bool running = nhub_probe_localhost_port(a->default_port);
-        printf("%-8s  installed=%llu/%llu  port=%u  running=%s\n",
+        printf("%-8s  installed=%llu/%llu  port=%u  running=%s  daemon=%s  studio=%s\n",
                a->id, (unsigned long long)found, (unsigned long long)total,
-               (unsigned int)a->default_port, running ? "true" : "false");
+               (unsigned int)a->default_port, running ? "true" : "false",
+               daemon_bin[0] ? daemon_bin : "none",
+               studio_bin[0] ? studio_bin : "none");
       }
     }
     nhub_registry_free(&reg);

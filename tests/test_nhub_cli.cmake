@@ -894,9 +894,72 @@ if(NOT rc EQUAL 0
 endif()
 
 execute_process(COMMAND "${PROG}" status --registry "${cust_reg}" --bin-dir "${cust_dir}" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
-if(NOT rc EQUAL 0 OR NOT out MATCHES "\"id\":\"nhub\"")
+if(NOT rc EQUAL 0
+   OR NOT out MATCHES "\"id\":\"nhub\""
+   OR NOT out MATCHES "\"daemon_ready\":false"
+   OR NOT out MATCHES "\"studio_ready\":false")
   file(REMOVE_RECURSE "${cust_dir}")
   message(FATAL_ERROR "nhub-cli status --registry --bin-dir failed (${rc}): ${out}")
+endif()
+
+# Verify daemon_bin / studio_bin detection and non-daemon exclusion in nhub-cli status --json
+set(cli_roles_dir "${CMAKE_CURRENT_BINARY_DIR}/nhub_cli_roles_bins")
+file(REMOVE_RECURSE "${cli_roles_dir}")
+file(MAKE_DIRECTORY "${cli_roles_dir}")
+if(WIN32)
+  file(WRITE "${cli_roles_dir}/nbased.exe" "stub")
+  file(WRITE "${cli_roles_dir}/nbase-studio.exe" "stub")
+  file(WRITE "${cli_roles_dir}/nflow-cli.exe" "stub")
+else()
+  file(WRITE "${cli_roles_dir}/nbased" "stub")
+  file(WRITE "${cli_roles_dir}/nbase-studio" "stub")
+  file(WRITE "${cli_roles_dir}/nflow-cli" "stub")
+endif()
+execute_process(COMMAND "${PROG}" status --registry "${SRC_DIR}/registry/apps.json" --bin-dir "${cli_roles_dir}" --json RESULT_VARIABLE rc_roles OUTPUT_VARIABLE out_roles)
+file(REMOVE_RECURSE "${cli_roles_dir}")
+if(NOT rc_roles EQUAL 0)
+  file(REMOVE_RECURSE "${cust_dir}")
+  message(FATAL_ERROR "nhub-cli status daemon/studio roles failed (${rc_roles}): ${out_roles}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON r_nb_dready GET "${out_roles}" apps 0 daemon_ready)
+  string(JSON r_nb_dbin GET "${out_roles}" apps 0 daemon_bin)
+  string(JSON r_nb_sready GET "${out_roles}" apps 0 studio_ready)
+  string(JSON r_nb_sbin GET "${out_roles}" apps 0 studio_bin)
+  string(JSON r_nf_dready GET "${out_roles}" apps 1 daemon_ready)
+  string(JSON r_nf_dbin GET "${out_roles}" apps 1 daemon_bin)
+  if(NOT r_nb_dready OR NOT r_nb_sready OR r_nf_dready OR
+     NOT r_nb_dbin MATCHES "^nbased(\\.exe)?$" OR
+     NOT r_nb_sbin MATCHES "^nbase-studio(\\.exe)?$" OR
+     NOT r_nf_dbin STREQUAL "")
+    file(REMOVE_RECURSE "${cust_dir}")
+    message(FATAL_ERROR "Unexpected nhub-cli status role JSON: ${out_roles}")
+  endif()
+endif()
+
+# Verify installed-prefix auto-discovery in nhub-cli status when --registry and --bin-dir are omitted
+get_filename_component(CLI_PROG_NAME "${PROG}" NAME)
+set(cli_inst_dir "${CMAKE_CURRENT_BINARY_DIR}/nhub_cli_inst_test")
+file(REMOVE_RECURSE "${cli_inst_dir}")
+file(MAKE_DIRECTORY "${cli_inst_dir}/bin" "${cli_inst_dir}/share/nhub" "${cli_inst_dir}/empty_cwd")
+file(COPY "${PROG}" DESTINATION "${cli_inst_dir}/bin")
+if(WIN32)
+  file(WRITE "${cli_inst_dir}/bin/nbased.exe" "stub")
+else()
+  file(WRITE "${cli_inst_dir}/bin/nbased" "stub")
+endif()
+file(COPY_FILE "${SRC_DIR}/registry/apps.json" "${cli_inst_dir}/share/nhub/apps.json")
+execute_process(
+  COMMAND "${cli_inst_dir}/bin/${CLI_PROG_NAME}" status --json
+  WORKING_DIRECTORY "${cli_inst_dir}/empty_cwd"
+  RESULT_VARIABLE rc_cinst
+  OUTPUT_VARIABLE out_cinst
+  ERROR_VARIABLE err_cinst
+)
+file(REMOVE_RECURSE "${cli_inst_dir}")
+if(NOT rc_cinst EQUAL 0 OR NOT out_cinst MATCHES "\"total_installed\":1" OR NOT out_cinst MATCHES "\"daemon_ready\":true")
+  file(REMOVE_RECURSE "${cust_dir}")
+  message(FATAL_ERROR "Expected installed prefix auto-discovery in nhub-cli status (${rc_cinst}): ${out_cinst} ${err_cinst}")
 endif()
 
 execute_process(COMMAND "${PROG}" status --registry "${cust_reg}" --bin-dir RESULT_VARIABLE rc)

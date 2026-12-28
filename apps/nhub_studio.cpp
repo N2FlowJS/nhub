@@ -1,4 +1,5 @@
 #include "nhub.h"
+#include "../src/app_probe.h"
 #include "../src/port_probe.h"
 
 #ifdef _WIN32
@@ -45,25 +46,13 @@ struct AppViewItem {
 };
 
 bool is_regular_file_path(const std::string &full) {
-  if (full.empty()) return false;
-#ifdef _WIN32
-  struct _stat sb;
-  return (_stat(full.c_str(), &sb) == 0) && ((sb.st_mode & _S_IFMT) == _S_IFREG);
-#else
-  struct stat sb;
-  return (stat(full.c_str(), &sb) == 0) && S_ISREG(sb.st_mode);
-#endif
+  return nhub_probe_is_regular_file(full.c_str());
 }
 
 std::string join_path_in_dir(const std::string &dir, const char *name) {
-  if (dir.empty() || !name || name[0] == '\0') return "";
-#ifdef _WIN32
-  const char sep = '\\';
-#else
-  const char sep = '/';
-#endif
-  bool has_trailing = (dir.back() == '/' || dir.back() == '\\');
-  return has_trailing ? (dir + name) : (dir + sep + name);
+  char out[1200];
+  if (!nhub_probe_join_path(dir.c_str(), name, out, sizeof(out))) return "";
+  return std::string(out);
 }
 
 bool is_regular_file_in_dir(const std::string &dir, const char *name) {
@@ -103,64 +92,16 @@ bool launch_executable_detached(const std::string &exe_path) {
 #endif
 }
 
-std::string executable_dir() {
-#ifdef _WIN32
-  char buf[1024] = {0};
-  DWORD n = GetModuleFileNameA(nullptr, buf, static_cast<DWORD>(sizeof(buf) - 1U));
-  if (n > 0 && n < sizeof(buf)) {
-    std::string p(buf, n);
-    size_t pos = p.find_last_of("\\/");
-    if (pos != std::string::npos) return p.substr(0U, pos);
-  }
-#else
-  char buf[1024] = {0};
-  ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1U);
-  if (n > 0) {
-    buf[n] = '\0';
-    std::string p(buf);
-    size_t pos = p.find_last_of('/');
-    if (pos != std::string::npos) return p.substr(0U, pos);
-  }
-#endif
-  return "";
-}
-
 std::string resolve_default_registry_path() {
-  if (is_regular_file_path("registry/apps.json")) {
-    return "registry/apps.json";
-  }
-  std::string exe_dir = executable_dir();
-#ifdef _WIN32
-  std::vector<std::string> candidates;
-  if (!exe_dir.empty()) {
-    candidates.push_back(exe_dir + "\\..\\share\\nhub\\apps.json");
-    candidates.push_back(exe_dir + "\\registry\\apps.json");
-  }
-  const char *local_app = std::getenv("LOCALAPPDATA");
-  if (local_app && local_app[0] != '\0') {
-    candidates.push_back(std::string(local_app) + "\\nhub\\share\\nhub\\apps.json");
-  }
-#else
-  std::vector<std::string> candidates;
-  if (!exe_dir.empty()) {
-    candidates.push_back(exe_dir + "/../share/nhub/apps.json");
-    candidates.push_back(exe_dir + "/registry/apps.json");
-  }
-  candidates.emplace_back("/usr/local/share/nhub/apps.json");
-  candidates.emplace_back("/usr/share/nhub/apps.json");
-#endif
-  for (const std::string &cand : candidates) {
-    if (is_regular_file_path(cand)) {
-      return cand;
-    }
-  }
-  return "registry/apps.json";
+  char out[1200];
+  nhub_probe_default_registry(out, sizeof(out));
+  return std::string(out);
 }
 
 std::string resolve_default_bin_dir() {
-  std::string exe_dir = executable_dir();
-  if (!exe_dir.empty()) {
-    return exe_dir;
+  char exe_dir[1024];
+  if (nhub_probe_executable_dir(exe_dir, sizeof(exe_dir))) {
+    return std::string(exe_dir);
   }
   return ".";
 }
@@ -184,60 +125,12 @@ struct HubSnapshot {
   std::vector<AppViewItem> apps;
 };
 
-bool is_daemon_bin_name(const std::string &app_id, const char *bname) {
-  if (app_id.empty() || !bname || bname[0] == '\0') return false;
-  if (std::strstr(bname, "-studio") != nullptr ||
-      std::strstr(bname, "-cli") != nullptr ||
-      std::strstr(bname, "-mcp") != nullptr ||
-      std::strstr(bname, "-backup") != nullptr) {
-    return false;
-  }
-  const std::string expected = app_id + "d";
-  return std::strcmp(bname, expected.c_str()) == 0 ||
-         std::strcmp(bname, (expected + ".exe").c_str()) == 0;
-}
-
-bool any_app_bin_in_dir(const nhub_registry_app_t *a, const std::string &dir, bool is_windows) {
-  if (!a || dir.empty()) return false;
-  const size_t n = is_windows ? a->windows_bin_count : a->linux_bin_count;
-  for (size_t i = 0U; i < n; i++) {
-    const char *bname = is_windows ? a->windows_bins[i] : a->linux_bins[i];
-    if (is_regular_file_in_dir(dir, bname)) return true;
-  }
-  return false;
-}
-
 std::string resolve_app_bin_dir(const nhub_registry_app_t *a, const std::string &primary_dir,
                                 bool is_windows, bool allow_prefix_fallback) {
-  if (any_app_bin_in_dir(a, primary_dir, is_windows) || !allow_prefix_fallback || !a) {
-    return primary_dir;
-  }
-  std::vector<std::string> candidates;
-  const std::string app_id(a->id);
-  const std::string exe_dir = executable_dir();
-#ifdef _WIN32
-  const char *local_app = std::getenv("LOCALAPPDATA");
-  if (local_app && local_app[0] != '\0') {
-    candidates.push_back(std::string(local_app) + "\\" + app_id + "\\bin");
-  }
-  if (!exe_dir.empty()) {
-    candidates.push_back(exe_dir + "\\..\\..\\" + app_id + "\\bin");
-  }
-#else
-  const char *home = std::getenv("HOME");
-  if (home && home[0] != '\0') {
-    candidates.push_back(std::string(home) + "/.local/share/" + app_id + "/bin");
-  }
-  if (!exe_dir.empty()) {
-    candidates.push_back(exe_dir + "/../../" + app_id + "/bin");
-  }
-#endif
-  for (const std::string &cand : candidates) {
-    if (any_app_bin_in_dir(a, cand, is_windows)) {
-      return cand;
-    }
-  }
-  return primary_dir;
+  char out[1200];
+  nhub_probe_resolve_app_bin_dir(
+      a, primary_dir.c_str(), is_windows, allow_prefix_fallback, out, sizeof(out));
+  return std::string(out);
 }
 
 HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json",
@@ -270,11 +163,11 @@ HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json",
         const char *bname = is_windows ? a->windows_bins[b] : a->linux_bins[b];
         if (is_regular_file_in_dir(app_dir, bname)) {
           item.installed_names.emplace_back(bname);
-          if (item.studio_bin.empty() && bname && std::strstr(bname, "-studio") != nullptr) {
+          if (item.studio_bin.empty() && nhub_probe_is_studio_bin(bname)) {
             item.studio_bin = bname;
             item.studio_path = join_path_in_dir(app_dir, bname);
           }
-          if (item.daemon_bin.empty() && is_daemon_bin_name(item.id, bname)) {
+          if (item.daemon_bin.empty() && nhub_probe_is_daemon_bin(item.id.c_str(), bname)) {
             item.daemon_bin = bname;
             item.daemon_path = join_path_in_dir(app_dir, bname);
           }

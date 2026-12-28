@@ -1,4 +1,9 @@
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "nhub.h"
+#include "../src/app_probe.h"
 #include "../src/port_probe.h"
 
 #include <stdio.h>
@@ -445,6 +450,12 @@ int main(void) {
   if (test_release_json_and_api_url() != 0) return 1;
   if (test_project_conf_and_version_info() != 0) return 1;
   CHECK(!nhub_probe_localhost_port(0U));
+  CHECK(nhub_probe_is_daemon_bin("nbase", "nbased"));
+  CHECK(nhub_probe_is_daemon_bin("nflow", "nflowd.exe"));
+  CHECK(!nhub_probe_is_daemon_bin("nbase", "nbase-cli"));
+  CHECK(!nhub_probe_is_daemon_bin("nbase", "nbase-studio"));
+  CHECK(nhub_probe_is_studio_bin("nbase-studio"));
+  CHECK(!nhub_probe_is_studio_bin("nbased"));
   printf("nhub tests passed (semver, registry, sha256, checksums, release-urls, release-json, status, version-sync verified)\n");
   return 0;
 }
