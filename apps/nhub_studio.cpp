@@ -373,6 +373,55 @@ bool load_checksums_into_release_state(const std::string &checksums_path,
   return true;
 }
 
+bool load_release_json_into_release_state(const std::string &release_json_path,
+                                          const std::string &preferred_asset,
+                                          ReleaseViewState *rv) {
+  if (!rv || release_json_path.empty()) return false;
+  rv->active = true;
+  if (!preferred_asset.empty()) {
+    rv->asset = preferred_asset;
+  }
+  if (rv->asset.empty()) {
+    rv->parsed = false;
+    rv->status = "error";
+    rv->error = "missing --asset for --release-json";
+    return false;
+  }
+  std::string json;
+  if (!read_text_file_bounded(release_json_path, 4U * 1024U * 1024U, &json)) {
+    rv->parsed = false;
+    rv->status = "error";
+    rv->error = "failed to read release json";
+    return false;
+  }
+  nhub_release_info_t info;
+  if (!nhub_parse_release_json(json.c_str(), rv->asset.c_str(), &info)) {
+    rv->parsed = false;
+    rv->status = "error";
+    rv->error = "invalid release json or asset not found";
+    return false;
+  }
+  rv->error.clear();
+  rv->parsed = true;
+  rv->tag = info.tag_name;
+  rv->html_url = info.html_url;
+  rv->download_url = info.download_url;
+  rv->checksums_url = info.checksums_url;
+  rv->asset_size = info.asset_size;
+  rv->draft = info.draft;
+  rv->prerelease = info.prerelease;
+  if (rv->status == "none" || rv->status == "error") {
+    rv->status = rv->actual_sha256.empty()
+                     ? (rv->expected_sha256.empty() ? "pending" : "expected")
+                     : (rv->expected_sha256.empty()
+                            ? "hashed"
+                            : (equal_hex64_ci(rv->actual_sha256.c_str(), rv->expected_sha256.c_str())
+                                   ? "verified"
+                                   : "mismatch"));
+  }
+  return true;
+}
+
 ReleaseViewState load_release_view(const HubCliOptions &opts) {
   ReleaseViewState rv;
   if (opts.release_json_path.empty() && opts.checksums_path.empty() && opts.verify_file_path.empty()) {
@@ -386,31 +435,9 @@ ReleaseViewState load_release_view(const HubCliOptions &opts) {
   rv.status = "pending";
 
   if (!opts.release_json_path.empty()) {
-    if (opts.asset_name.empty()) {
-      rv.status = "error";
-      rv.error = "missing --asset for --release-json";
+    if (!load_release_json_into_release_state(opts.release_json_path, rv.asset, &rv)) {
       return rv;
     }
-    std::string json;
-    if (!read_text_file_bounded(opts.release_json_path, 4U * 1024U * 1024U, &json)) {
-      rv.status = "error";
-      rv.error = "failed to read release json";
-      return rv;
-    }
-    nhub_release_info_t info;
-    if (!nhub_parse_release_json(json.c_str(), opts.asset_name.c_str(), &info)) {
-      rv.status = "error";
-      rv.error = "invalid release json or asset not found";
-      return rv;
-    }
-    rv.parsed = true;
-    rv.tag = info.tag_name;
-    rv.html_url = info.html_url;
-    rv.download_url = info.download_url;
-    rv.checksums_url = info.checksums_url;
-    rv.asset_size = info.asset_size;
-    rv.draft = info.draft;
-    rv.prerelease = info.prerelease;
   }
 
   if (!opts.checksums_path.empty()) {
@@ -740,6 +767,7 @@ constexpr int ID_BTN_RELOAD = 102;
 constexpr int ID_BTN_OPEN_RELEASE = 103;
 constexpr int ID_BTN_VERIFY_FILE = 104;
 constexpr int ID_BTN_LOAD_CHECKSUMS = 105;
+constexpr int ID_BTN_LOAD_RELEASE_JSON = 106;
 constexpr int ID_BTN_BASE = 200;
 constexpr int ID_BTN_LAUNCH_BASE = 300;
 constexpr int ID_BTN_DAEMON_BASE = 450;
@@ -755,6 +783,7 @@ struct WinState {
   nui::win32::Win32Theme theme;
 #endif
   std::string status_text = "Ready.";
+  HWND btn_release_json = nullptr;
   HWND btn_checksums = nullptr;
   HWND btn_verify = nullptr;
   HWND btn_reload = nullptr;
@@ -792,6 +821,9 @@ void layout_win_controls(HWND hwnd) {
   GetClientRect(hwnd, &rc);
   int w = rc.right - rc.left;
   if (w < 320) w = 320;
+  if (g_win.btn_release_json) {
+    MoveWindow(g_win.btn_release_json, w - 486, 22, 82, 26, TRUE);
+  }
   if (g_win.btn_checksums) {
     MoveWindow(g_win.btn_checksums, w - 398, 22, 88, 26, TRUE);
   }
@@ -903,8 +935,8 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
   SetTextColor(hdc, p.text_muted);
   TextOutW(hdc, 20, 40, L"Central Updater, SHA-256 Verifier & Launcher", 44);
 
-  if (w >= 650) {
-    RECT badge_rc = {w - 496, 22, w - 408, 48};
+  if (w >= 720) {
+    RECT badge_rc = {w - 584, 22, w - 496, 48};
     nui::win32::draw_badge(hdc, badge_rc, L"READY", g_win.theme.font_bold, p, true);
   }
 
@@ -1004,6 +1036,9 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 #ifdef NHUB_HAS_NUI
       g_win.theme.init("nhub");
 #endif
+      g_win.btn_release_json = CreateWindowW(L"BUTTON", L"Release", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                             0, 0, 82, 26, hwnd,
+                                             reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_LOAD_RELEASE_JSON)), nullptr, nullptr);
       g_win.btn_checksums = CreateWindowW(L"BUTTON", L"Checksums", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                           0, 0, 88, 26, hwnd,
                                           reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_LOAD_CHECKSUMS)), nullptr, nullptr);
@@ -1037,6 +1072,24 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_COMMAND: {
       int id = LOWORD(wp);
+      if (id == ID_BTN_LOAD_RELEASE_JSON) {
+        std::string rel_path;
+        if (pick_open_file_win32(hwnd, L"Select GitHub Release JSON File",
+                                 L"JSON Files\0*.json\0All Files\0*.*\0",
+                                 &rel_path)) {
+          g_win.opts.release_json_path = rel_path;
+          if (load_release_json_into_release_state(rel_path, g_win.opts.asset_name, &g_win.release)) {
+            g_win.status_text = "Loaded release " + g_win.release.tag + " (" + g_win.release.asset +
+                                ", " + std::to_string(g_win.release.asset_size) + " B).";
+          } else {
+            g_win.status_text = "Release JSON failed: " + g_win.release.error;
+          }
+          rebuild_release_buttons(hwnd);
+          layout_win_controls(hwnd);
+          InvalidateRect(hwnd, nullptr, TRUE);
+        }
+        return 0;
+      }
       if (id == ID_BTN_LOAD_CHECKSUMS) {
         std::string sums_path;
         if (pick_open_file_win32(hwnd, L"Select SHA256SUMS File",
@@ -1422,6 +1475,38 @@ void update_gtk_release_card(GtkHubState *st) {
   }
 }
 
+void on_load_release_json(GtkButton *, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st || !st->window) return;
+  GtkWidget *dlg = gtk_file_chooser_dialog_new(
+      "Select GitHub Release JSON File",
+      GTK_WINDOW(st->window),
+      GTK_FILE_CHOOSER_ACTION_OPEN,
+      "_Cancel", GTK_RESPONSE_CANCEL,
+      "_Load", GTK_RESPONSE_ACCEPT,
+      nullptr);
+  GtkFileFilter *flt = gtk_file_filter_new();
+  gtk_file_filter_set_name(flt, "JSON Files (*.json)");
+  gtk_file_filter_add_pattern(flt, "*.json");
+  gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dlg), flt);
+  if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+    char *fname = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
+    if (fname && fname[0] != '\0') {
+      st->opts.release_json_path = fname;
+      bool ok = load_release_json_into_release_state(st->opts.release_json_path, st->opts.asset_name, &st->release);
+      update_gtk_release_card(st);
+      if (ok) {
+        set_gtk_status(st, "Loaded release " + st->release.tag + " (" + st->release.asset +
+                               ", " + std::to_string(st->release.asset_size) + " B).");
+      } else {
+        set_gtk_status(st, "Release JSON failed: " + st->release.error);
+      }
+    }
+    if (fname) g_free(fname);
+  }
+  gtk_widget_destroy(dlg);
+}
+
 void on_load_checksums(GtkButton *, gpointer data) {
   auto *st = static_cast<GtkHubState *>(data);
   if (!st || !st->window) return;
@@ -1551,6 +1636,10 @@ int main(int argc, char **argv) {
 #ifdef NHUB_HAS_NUI
   gtk_box_pack_start(GTK_BOX(right_box), nui::gtk3::make_badge("READY", true), FALSE, FALSE, 0);
 #endif
+  GtkWidget *rel_btn = gtk_button_new_with_label("Release JSON");
+  g_signal_connect(rel_btn, "clicked", G_CALLBACK(on_load_release_json), &st);
+  gtk_box_pack_start(GTK_BOX(right_box), rel_btn, FALSE, FALSE, 0);
+
   GtkWidget *sums_btn = gtk_button_new_with_label("Checksums");
   g_signal_connect(sums_btn, "clicked", G_CALLBACK(on_load_checksums), &st);
   gtk_box_pack_start(GTK_BOX(right_box), sums_btn, FALSE, FALSE, 0);
