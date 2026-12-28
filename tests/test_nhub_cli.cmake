@@ -159,9 +159,71 @@ if(NOT rc EQUAL 0 OR NOT out MATCHES "^ba7816bf8f01cfea414140de5dae2223b00361a39
   message(FATAL_ERROR "nhub-cli sha256 failed: ${rc} ${out}")
 endif()
 
+execute_process(COMMAND "${PROG}" sha256 "${sample_file}" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0
+   OR NOT out MATCHES "\"file\":"
+   OR NOT out MATCHES "\"sha256\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"")
+  message(FATAL_ERROR "nhub-cli sha256 --json failed: ${rc} ${out}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON sha_file ERROR_VARIABLE json_err GET "${out}" file)
+  string(JSON sha_hex ERROR_VARIABLE json_err2 GET "${out}" sha256)
+  if(json_err OR json_err2
+     OR NOT sha_file STREQUAL "${sample_file}"
+     OR NOT sha_hex STREQUAL "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    message(FATAL_ERROR "nhub-cli sha256 --json invalid JSON: ${json_err} ${json_err2} ${out}")
+  endif()
+endif()
+execute_process(COMMAND "${PROG}" sha256 "${sample_file}" --bad-flag RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli sha256 should reject invalid trailing flag")
+endif()
+
 execute_process(COMMAND "${PROG}" verify "${sample_file}" "${sums_file}" RESULT_VARIABLE rc OUTPUT_VARIABLE out)
 if(NOT rc EQUAL 0 OR NOT out MATCHES "OK:")
   message(FATAL_ERROR "nhub-cli verify SHA256SUMS.txt failed: ${rc} ${out}")
+endif()
+
+execute_process(COMMAND "${PROG}" verify "${sample_file}" "${sums_file}" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0
+   OR NOT out MATCHES "\"expected_sha256\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\""
+   OR NOT out MATCHES "\"actual_sha256\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\""
+   OR NOT out MATCHES "\"status\":\"verified\"")
+  message(FATAL_ERROR "nhub-cli verify --json failed: ${rc} ${out}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON ver_file ERROR_VARIABLE json_err GET "${out}" file)
+  string(JSON ver_exp ERROR_VARIABLE json_err2 GET "${out}" expected_sha256)
+  string(JSON ver_act ERROR_VARIABLE json_err3 GET "${out}" actual_sha256)
+  string(JSON ver_status ERROR_VARIABLE json_err4 GET "${out}" status)
+  if(json_err OR json_err2 OR json_err3 OR json_err4
+     OR NOT ver_file STREQUAL "${sample_file}"
+     OR NOT ver_exp STREQUAL "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+     OR NOT ver_act STREQUAL "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+     OR NOT ver_status STREQUAL "verified")
+    message(FATAL_ERROR "nhub-cli verify --json invalid JSON: ${json_err} ${json_err2} ${json_err3} ${json_err4} ${out}")
+  endif()
+endif()
+
+execute_process(COMMAND "${PROG}" verify "${sample_file}" "0000000000000000000000000000000000000000000000000000000000000000" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(rc EQUAL 0 OR NOT out MATCHES "\"status\":\"mismatch\"")
+  message(FATAL_ERROR "nhub-cli verify --json should fail with status=mismatch (${rc}): ${out}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON ver_mis_exp ERROR_VARIABLE json_err GET "${out}" expected_sha256)
+  string(JSON ver_mis_act ERROR_VARIABLE json_err2 GET "${out}" actual_sha256)
+  string(JSON ver_mis_status ERROR_VARIABLE json_err3 GET "${out}" status)
+  if(json_err OR json_err2 OR json_err3
+     OR NOT ver_mis_exp STREQUAL "0000000000000000000000000000000000000000000000000000000000000000"
+     OR NOT ver_mis_act STREQUAL "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+     OR NOT ver_mis_status STREQUAL "mismatch")
+    message(FATAL_ERROR "nhub-cli verify --json mismatch invalid JSON: ${json_err} ${json_err2} ${json_err3} ${out}")
+  endif()
+endif()
+
+execute_process(COMMAND "${PROG}" verify "${sample_file}" "${sums_file}" --bad-flag RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli verify should reject invalid trailing flag")
 endif()
 
 # Verify mixed-case hex + CRLF comment + second-line '*./filename' lookup
@@ -381,10 +443,58 @@ if(NOT rc EQUAL 0 OR NOT out_stripped STREQUAL "https://api.github.com/repos/N2F
   message(FATAL_ERROR "nhub-cli api-url latest failed: ${rc} ${out_stripped}")
 endif()
 
+execute_process(COMMAND "${PROG}" api-url nbase --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0
+   OR NOT out MATCHES "\"repo\":\"N2FlowJS/nbase\""
+   OR NOT out MATCHES "\"tag\":null"
+   OR NOT out MATCHES "\"api_url\":\"https://api\\.github\\.com/repos/N2FlowJS/nbase/releases/latest\"")
+  message(FATAL_ERROR "nhub-cli api-url latest --json failed: ${rc} ${out}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON au_repo ERROR_VARIABLE json_err GET "${out}" repo)
+  string(JSON au_tag_type ERROR_VARIABLE json_err2 TYPE "${out}" tag)
+  string(JSON au_url ERROR_VARIABLE json_err3 GET "${out}" api_url)
+  if(json_err OR json_err2 OR json_err3
+     OR NOT au_repo STREQUAL "N2FlowJS/nbase"
+     OR NOT au_tag_type STREQUAL "NULL"
+     OR NOT au_url STREQUAL "https://api.github.com/repos/N2FlowJS/nbase/releases/latest")
+    message(FATAL_ERROR "nhub-cli api-url latest --json invalid JSON: ${json_err} ${json_err2} ${json_err3} ${out}")
+  endif()
+endif()
+
 execute_process(COMMAND "${PROG}" api-url nflow v2.4.34 RESULT_VARIABLE rc OUTPUT_VARIABLE out)
 string(STRIP "${out}" out_stripped)
 if(NOT rc EQUAL 0 OR NOT out_stripped STREQUAL "https://api.github.com/repos/N2FlowJS/nflow/releases/tags/v2.4.34")
   message(FATAL_ERROR "nhub-cli api-url tag failed: ${rc} ${out_stripped}")
+endif()
+
+execute_process(COMMAND "${PROG}" api-url nflow v2.4.34 --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0
+   OR NOT out MATCHES "\"repo\":\"N2FlowJS/nflow\""
+   OR NOT out MATCHES "\"tag\":\"v2\\.4\\.34\""
+   OR NOT out MATCHES "\"api_url\":\"https://api\\.github\\.com/repos/N2FlowJS/nflow/releases/tags/v2\\.4\\.34\"")
+  message(FATAL_ERROR "nhub-cli api-url tag --json failed: ${rc} ${out}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON au_repo ERROR_VARIABLE json_err GET "${out}" repo)
+  string(JSON au_tag ERROR_VARIABLE json_err2 GET "${out}" tag)
+  string(JSON au_url ERROR_VARIABLE json_err3 GET "${out}" api_url)
+  if(json_err OR json_err2 OR json_err3
+     OR NOT au_repo STREQUAL "N2FlowJS/nflow"
+     OR NOT au_tag STREQUAL "v2.4.34"
+     OR NOT au_url STREQUAL "https://api.github.com/repos/N2FlowJS/nflow/releases/tags/v2.4.34")
+    message(FATAL_ERROR "nhub-cli api-url tag --json invalid JSON: ${json_err} ${json_err2} ${json_err3} ${out}")
+  endif()
+endif()
+
+execute_process(COMMAND "${PROG}" api-url nbase --bad-flag RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli api-url should reject invalid flag")
+endif()
+
+execute_process(COMMAND "${PROG}" api-url nflow v2.4.34 --bad-flag RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli api-url should reject invalid trailing flag")
 endif()
 
 execute_process(COMMAND "${PROG}" api-url ../bad RESULT_VARIABLE rc)

@@ -16,11 +16,12 @@ static void print_usage(void) {
   printf("  nhub-cli status <apps.json> <bin-dir> [--json]\n");
   printf("                                             Check installed binaries in directory\n");
   printf("  nhub-cli cmp <a> <b>                       Compare two semver strings\n");
-  printf("  nhub-cli sha256 <file>                     Compute SHA-256 digest of a file\n");
-  printf("  nhub-cli verify <file> <hex|SHA256SUMS>    Verify file against hex or SHA256SUMS.txt\n");
+  printf("  nhub-cli sha256 <file> [--json]            Compute SHA-256 digest of a file\n");
+  printf("  nhub-cli verify <file> <hex|SHA256SUMS> [--json]\n");
+  printf("                                             Verify file against hex or SHA256SUMS.txt\n");
   printf("  nhub-cli release-urls <app|repo> <tag> <asset> [--json]\n");
   printf("                                             Build validated GitHub Release URLs\n");
-  printf("  nhub-cli api-url <app|repo> [tag]          Build GitHub Releases API URL\n");
+  printf("  nhub-cli api-url <app|repo> [tag] [--json] Build GitHub Releases API URL\n");
   printf("  nhub-cli parse-release <release.json> <asset> [--json]\n");
   printf("                                             Extract release tag & verified asset URLs\n");
   printf("  nhub-cli inspect-release <app|repo> <release.json> <asset> <SHA256SUMS> <file> [--json]\n");
@@ -187,16 +188,28 @@ int main(int argc, char **argv) {
     printf("%d\n", c);
     return 0;
   }
-  if (argc == 3 && strcmp(argv[1], "sha256") == 0) {
+  if ((argc == 3 || (argc == 4 && strcmp(argv[3], "--json") == 0)) &&
+      strcmp(argv[1], "sha256") == 0) {
+    const bool json_mode = (argc == 4);
     char hex[65];
     if (!nhub_sha256_file(argv[2], hex)) {
       fprintf(stderr, "Failed to hash file: %s\n", argv[2]);
       return 1;
     }
-    printf("%s  %s\n", hex, argv[2]);
+    if (json_mode) {
+      fputs("{\"file\":", stdout);
+      json_escape_print(argv[2]);
+      fputs(",\"sha256\":", stdout);
+      json_escape_print(hex);
+      fputs("}\n", stdout);
+    } else {
+      printf("%s  %s\n", hex, argv[2]);
+    }
     return 0;
   }
-  if (argc == 4 && strcmp(argv[1], "verify") == 0) {
+  if ((argc == 4 || (argc == 5 && strcmp(argv[4], "--json") == 0)) &&
+      strcmp(argv[1], "verify") == 0) {
+    const bool json_mode = (argc == 5);
     const char *file_path = argv[2];
     const char *target = argv[3];
     char expected[65];
@@ -216,28 +229,74 @@ int main(int argc, char **argv) {
         return 1;
       }
     }
-    if (!nhub_verify_file_sha256(file_path, expected)) {
-      fprintf(stderr, "SHA-256 verification failed for %s\n", file_path);
+    char actual[65];
+    if (!nhub_sha256_file(file_path, actual)) {
+      fprintf(stderr, "Failed to hash file: %s\n", file_path);
       return 1;
     }
-    char actual[65];
-    (void)nhub_sha256_file(file_path, actual);
-    printf("OK: %s (%s)\n", file_path, actual);
-    return 0;
+    bool verified = nhub_verify_file_sha256(file_path, expected);
+    if (json_mode) {
+      fputs("{\"file\":", stdout);
+      json_escape_print(file_path);
+      fputs(",\"expected_sha256\":", stdout);
+      json_escape_print(expected);
+      fputs(",\"actual_sha256\":", stdout);
+      json_escape_print(actual);
+      fputs(",\"status\":", stdout);
+      json_escape_print(verified ? "verified" : "mismatch");
+      fputs("}\n", stdout);
+    } else if (verified) {
+      printf("OK: %s (%s)\n", file_path, actual);
+    } else {
+      fprintf(stderr, "SHA-256 verification failed for %s\n", file_path);
+    }
+    return verified ? 0 : 1;
   }
-  if (argc >= 3 && argc <= 4 && strcmp(argv[1], "api-url") == 0) {
+  if (argc >= 3 && argc <= 5 && strcmp(argv[1], "api-url") == 0) {
+    bool json_mode = false;
+    const char *tag = NULL;
+    if (argc == 4) {
+      if (strcmp(argv[3], "--json") == 0) {
+        json_mode = true;
+      } else if (argv[3][0] == '-') {
+        fprintf(stderr, "Unknown option: %s\n", argv[3]);
+        return 1;
+      } else {
+        tag = argv[3];
+      }
+    } else if (argc == 5) {
+      if (strcmp(argv[4], "--json") != 0 || argv[3][0] == '-') {
+        fprintf(stderr, "Invalid api-url arguments\n");
+        return 1;
+      }
+      tag = argv[3];
+      json_mode = true;
+    }
     const char *repo = argv[2];
     const nhub_app_entry_t *app = nhub_find_app(argv[2]);
     if (app) {
       repo = app->repo;
     }
-    const char *tag = (argc == 4) ? argv[3] : NULL;
     char api_url[512];
     if (!nhub_build_api_release_url(repo, tag, api_url, sizeof(api_url))) {
       fprintf(stderr, "Invalid api-url parameters\n");
       return 1;
     }
-    printf("%s\n", api_url);
+    if (json_mode) {
+      fputs("{\"repo\":", stdout);
+      json_escape_print(repo);
+      fputs(",\"tag\":", stdout);
+      if (tag) {
+        json_escape_print(tag);
+      } else {
+        fputs("null", stdout);
+      }
+      fputs(",\"api_url\":", stdout);
+      json_escape_print(api_url);
+      fputs("}\n", stdout);
+    } else {
+      printf("%s\n", api_url);
+    }
     return 0;
   }
   if ((argc == 4 || (argc == 5 && strcmp(argv[4], "--json") == 0)) &&
