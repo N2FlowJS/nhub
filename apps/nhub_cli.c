@@ -8,10 +8,11 @@
 static void print_usage(void) {
   printf("nhub-cli v%s — N2FlowJS Central Hub & Updater\n", NHUB_VERSION_STR);
   printf("Usage:\n");
-  printf("  nhub-cli list                              List managed N2FlowJS apps\n");
-  printf("  nhub-cli info <app-id>                     Show details for a managed app\n");
+  printf("  nhub-cli list [--json]                     List managed N2FlowJS apps\n");
+  printf("  nhub-cli info <app-id> [--json]            Show details for a managed app\n");
   printf("  nhub-cli registry [apps.json]              Load & validate JSON app registry\n");
-  printf("  nhub-cli check <app> <cur> --latest <ver>  Check if update is available for app\n");
+  printf("  nhub-cli check <app> <cur> --latest <ver> [--json]\n");
+  printf("                                             Check if update is available for app\n");
   printf("  nhub-cli status <apps.json> <bin-dir> [--json]\n");
   printf("                                             Check installed binaries in directory\n");
   printf("  nhub-cli cmp <a> <b>                       Compare two semver strings\n");
@@ -131,23 +132,54 @@ int main(int argc, char **argv) {
     print_usage();
     return 0;
   }
-  if (argc >= 2 && strcmp(argv[1], "list") == 0) {
+  if ((argc == 2 || (argc == 3 && strcmp(argv[2], "--json") == 0)) &&
+      strcmp(argv[1], "list") == 0) {
+    const bool json_mode = (argc == 3);
     size_t n = 0U;
     const nhub_app_entry_t *apps = nhub_builtin_apps(&n);
-    for (size_t i = 0U; i < n; i++) {
-      printf("%-8s  %-16s  :%u  %s\n",
-             apps[i].id, apps[i].repo, (unsigned int)apps[i].default_port, apps[i].summary);
+    if (json_mode) {
+      putchar('[');
+      for (size_t i = 0U; i < n; i++) {
+        if (i > 0U) {
+          putchar(',');
+        }
+        fputs("{\"id\":", stdout);
+        json_escape_print(apps[i].id);
+        fputs(",\"repo\":", stdout);
+        json_escape_print(apps[i].repo);
+        printf(",\"default_port\":%u,\"summary\":", (unsigned int)apps[i].default_port);
+        json_escape_print(apps[i].summary);
+        putchar('}');
+      }
+      fputs("]\n", stdout);
+    } else {
+      for (size_t i = 0U; i < n; i++) {
+        printf("%-8s  %-16s  :%u  %s\n",
+               apps[i].id, apps[i].repo, (unsigned int)apps[i].default_port, apps[i].summary);
+      }
     }
     return 0;
   }
-  if (argc == 3 && strcmp(argv[1], "info") == 0) {
+  if ((argc == 3 || (argc == 4 && strcmp(argv[3], "--json") == 0)) &&
+      strcmp(argv[1], "info") == 0) {
+    const bool json_mode = (argc == 4);
     const nhub_app_entry_t *app = nhub_find_app(argv[2]);
     if (!app) {
       fprintf(stderr, "Unknown app: %s\n", argv[2]);
       return 1;
     }
-    printf("id=%s\nrepo=%s\ndefault_port=%u\nsummary=%s\n",
-           app->id, app->repo, (unsigned int)app->default_port, app->summary);
+    if (json_mode) {
+      fputs("{\"id\":", stdout);
+      json_escape_print(app->id);
+      fputs(",\"repo\":", stdout);
+      json_escape_print(app->repo);
+      printf(",\"default_port\":%u,\"summary\":", (unsigned int)app->default_port);
+      json_escape_print(app->summary);
+      fputs("}\n", stdout);
+    } else {
+      printf("id=%s\nrepo=%s\ndefault_port=%u\nsummary=%s\n",
+             app->id, app->repo, (unsigned int)app->default_port, app->summary);
+    }
     return 0;
   }
   if (argc == 4 && strcmp(argv[1], "cmp") == 0) {
@@ -282,15 +314,30 @@ int main(int argc, char **argv) {
     nhub_registry_free(&reg);
     return 0;
   }
-  if (argc == 6 && strcmp(argv[1], "check") == 0 && strcmp(argv[4], "--latest") == 0) {
+  if ((argc == 6 || (argc == 7 && strcmp(argv[6], "--json") == 0)) &&
+      strcmp(argv[1], "check") == 0 && strcmp(argv[4], "--latest") == 0) {
+    const bool json_mode = (argc == 7);
     nhub_update_status_t st;
     if (!nhub_check_update(argv[2], argv[3], argv[5], &st)) {
       fprintf(stderr, "Unknown app or invalid arguments: %s\n", argv[2]);
       return 1;
     }
-    printf("app=%s repo=%s current=%s latest=%s update_available=%s cmp=%d\n",
-           st.app_id, st.repo, argv[3], argv[5],
-           st.update_available ? "true" : "false", st.semver_cmp);
+    if (json_mode) {
+      fputs("{\"app\":", stdout);
+      json_escape_print(st.app_id);
+      fputs(",\"repo\":", stdout);
+      json_escape_print(st.repo);
+      fputs(",\"current\":", stdout);
+      json_escape_print(argv[3]);
+      fputs(",\"latest\":", stdout);
+      json_escape_print(argv[5]);
+      printf(",\"update_available\":%s,\"cmp\":%d}\n",
+             st.update_available ? "true" : "false", st.semver_cmp);
+    } else {
+      printf("app=%s repo=%s current=%s latest=%s update_available=%s cmp=%d\n",
+             st.app_id, st.repo, argv[3], argv[5],
+             st.update_available ? "true" : "false", st.semver_cmp);
+    }
     return 0;
   }
   if ((argc == 4 || (argc == 5 && strcmp(argv[4], "--json") == 0)) &&

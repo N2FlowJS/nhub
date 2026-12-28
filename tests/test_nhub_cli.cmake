@@ -12,9 +12,62 @@ if(NOT rc EQUAL 0 OR NOT out MATCHES "N2FlowJS/nbase" OR NOT out MATCHES "N2Flow
   message(FATAL_ERROR "nhub-cli list failed: ${rc} ${out}")
 endif()
 
+execute_process(COMMAND "${PROG}" list --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0
+   OR NOT out MATCHES "\"id\":\"nbase\""
+   OR NOT out MATCHES "\"repo\":\"N2FlowJS/nbase\""
+   OR NOT out MATCHES "\"default_port\":1307"
+   OR NOT out MATCHES "\"repo\":\"N2FlowJS/nflow\"")
+  message(FATAL_ERROR "nhub-cli list --json failed: ${rc} ${out}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON list_len ERROR_VARIABLE json_err LENGTH "${out}")
+  string(JSON list_0_id ERROR_VARIABLE json_err2 GET "${out}" 0 id)
+  string(JSON list_0_repo ERROR_VARIABLE json_err3 GET "${out}" 0 repo)
+  string(JSON list_0_port ERROR_VARIABLE json_err4 GET "${out}" 0 default_port)
+  string(JSON list_0_sum ERROR_VARIABLE json_err5 GET "${out}" 0 summary)
+  if(json_err OR json_err2 OR json_err3 OR json_err4 OR json_err5
+     OR list_len EQUAL 0 OR list_0_id STREQUAL "" OR list_0_repo STREQUAL ""
+     OR list_0_port EQUAL 0 OR list_0_sum STREQUAL "")
+    message(FATAL_ERROR "nhub-cli list --json produced invalid JSON: ${json_err} ${json_err2} ${json_err3} ${json_err4} ${json_err5} ${out}")
+  endif()
+endif()
+
+execute_process(COMMAND "${PROG}" list --bad-flag RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli list should reject invalid trailing flag")
+endif()
+
 execute_process(COMMAND "${PROG}" info nbase RESULT_VARIABLE rc OUTPUT_VARIABLE out)
 if(NOT rc EQUAL 0 OR NOT out MATCHES "default_port=1307")
   message(FATAL_ERROR "nhub-cli info nbase failed: ${rc} ${out}")
+endif()
+
+execute_process(COMMAND "${PROG}" info nbase --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0
+   OR NOT out MATCHES "\"id\":\"nbase\""
+   OR NOT out MATCHES "\"repo\":\"N2FlowJS/nbase\""
+   OR NOT out MATCHES "\"default_port\":1307"
+   OR NOT out MATCHES "\"summary\":\"")
+  message(FATAL_ERROR "nhub-cli info nbase --json failed: ${rc} ${out}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON info_id ERROR_VARIABLE json_err GET "${out}" id)
+  string(JSON info_repo ERROR_VARIABLE json_err2 GET "${out}" repo)
+  string(JSON info_port ERROR_VARIABLE json_err3 GET "${out}" default_port)
+  string(JSON info_sum ERROR_VARIABLE json_err4 GET "${out}" summary)
+  if(json_err OR json_err2 OR json_err3 OR json_err4
+     OR NOT info_id STREQUAL "nbase"
+     OR NOT info_repo STREQUAL "N2FlowJS/nbase"
+     OR NOT info_port EQUAL 1307
+     OR info_sum STREQUAL "")
+    message(FATAL_ERROR "nhub-cli info --json produced invalid JSON: ${json_err} ${json_err2} ${json_err3} ${json_err4} ${out}")
+  endif()
+endif()
+
+execute_process(COMMAND "${PROG}" info nbase --bad-flag RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli info should reject invalid trailing flag")
 endif()
 
 execute_process(COMMAND "${PROG}" cmp 1.35.51 v1.35.52 RESULT_VARIABLE rc OUTPUT_VARIABLE out)
@@ -208,6 +261,46 @@ endif()
 execute_process(COMMAND "${PROG}" check nbase 1.35.52+dirty --latest v1.35.52 RESULT_VARIABLE rc OUTPUT_VARIABLE out)
 if(NOT rc EQUAL 0 OR NOT out MATCHES "update_available=false")
   message(FATAL_ERROR "nhub-cli +build check failed: ${rc} ${out}")
+endif()
+
+execute_process(COMMAND "${PROG}" check nbase 1.35.51 --latest v1.35.52 --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0
+   OR NOT out MATCHES "\"app\":\"nbase\""
+   OR NOT out MATCHES "\"repo\":\"N2FlowJS/nbase\""
+   OR NOT out MATCHES "\"current\":\"1\\.35\\.51\""
+   OR NOT out MATCHES "\"latest\":\"v1\\.35\\.52\""
+   OR NOT out MATCHES "\"update_available\":true"
+   OR NOT out MATCHES "\"cmp\":-1")
+  message(FATAL_ERROR "nhub-cli check --json failed: ${rc} ${out}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON chk_app ERROR_VARIABLE json_err GET "${out}" app)
+  string(JSON chk_repo ERROR_VARIABLE json_err2 GET "${out}" repo)
+  string(JSON chk_cur ERROR_VARIABLE json_err3 GET "${out}" current)
+  string(JSON chk_lat ERROR_VARIABLE json_err4 GET "${out}" latest)
+  string(JSON chk_upd ERROR_VARIABLE json_err5 GET "${out}" update_available)
+  string(JSON chk_cmp ERROR_VARIABLE json_err6 GET "${out}" cmp)
+  if(json_err OR json_err2 OR json_err3 OR json_err4 OR json_err5 OR json_err6
+     OR NOT chk_app STREQUAL "nbase"
+     OR NOT chk_repo STREQUAL "N2FlowJS/nbase"
+     OR NOT chk_cur STREQUAL "1.35.51"
+     OR NOT chk_lat STREQUAL "v1.35.52"
+     OR NOT chk_upd STREQUAL "ON"
+     OR NOT chk_cmp EQUAL -1)
+    message(FATAL_ERROR "nhub-cli check --json produced invalid JSON: ${json_err} ${json_err2} ${json_err3} ${json_err4} ${json_err5} ${json_err6} (upd=${chk_upd} cmp=${chk_cmp}) ${out}")
+  endif()
+endif()
+
+execute_process(COMMAND "${PROG}" check nbase 1.35.52+dirty --latest v1.35.52 --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0
+   OR NOT out MATCHES "\"update_available\":false"
+   OR NOT out MATCHES "\"cmp\":0")
+  message(FATAL_ERROR "nhub-cli check --json up-to-date failed: ${rc} ${out}")
+endif()
+
+execute_process(COMMAND "${PROG}" check nbase 1.0.0 --latest 2.0.0 --bad-flag RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli check should reject invalid trailing flag")
 endif()
 
 execute_process(COMMAND "${PROG}" check unknown 1.0.0 --latest 2.0.0 RESULT_VARIABLE rc)
