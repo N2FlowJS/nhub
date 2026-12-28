@@ -585,6 +585,9 @@ std::string format_app_detail(const AppViewItem &app) {
       detail += " [missing: " + join_names(app.missing_names) + "]";
     }
   }
+  if (!app.resolved_bin_dir.empty()) {
+    detail += "  [dir: " + app.resolved_bin_dir + "]";
+  }
   if (app.linux_bins > 0U || app.win_bins > 0U) {
     detail += "  [linux=" + std::to_string(app.linux_bins) +
               ", win=" + std::to_string(app.win_bins) + "]";
@@ -622,11 +625,12 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
     std::string esc_studio = json_escape(a.studio_bin);
     std::string esc_daemon = json_escape(a.daemon_bin);
     std::string esc_rdir = json_escape(a.resolved_bin_dir);
+    std::string esc_detail = json_escape(format_app_detail(a));
     std::printf(
         "%s{\"id\":\"%s\",\"repo\":\"%s\",\"port\":%u,\"port_open\":%s,"
         "\"studio_bin\":\"%s\",\"studio_ready\":%s,"
         "\"daemon_bin\":\"%s\",\"daemon_ready\":%s,"
-        "\"resolved_bin_dir\":\"%s\","
+        "\"resolved_bin_dir\":\"%s\",\"detail\":\"%s\","
         "\"installed_bins\":%llu,\"target_bins\":%llu,\"missing_bins\":%llu,\"installed\":",
         i == 0U ? "" : ",",
         esc_id.c_str(),
@@ -638,6 +642,7 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
         esc_daemon.c_str(),
         a.daemon_bin.empty() ? "false" : "true",
         esc_rdir.c_str(),
+        esc_detail.c_str(),
         static_cast<unsigned long long>(a.installed_bins),
         static_cast<unsigned long long>(a.target_bins),
         static_cast<unsigned long long>(a.missing_names.size()));
@@ -855,6 +860,10 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
   for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
     RECT card = {20, y, w - 20, y + 76};
     nui::win32::draw_card(hdc, card, p);
+    const bool has_launch = !g_win.snap.apps[i].studio_path.empty();
+    const bool has_start = (!g_win.snap.apps[i].daemon_path.empty() && !g_win.snap.apps[i].port_open);
+    int right_pad = 140 + (has_launch ? 90 : 0) + (has_start ? 82 : 0);
+    int dright = (w > right_pad + 50) ? (w - right_pad) : (w - 36);
     SelectObject(hdc, g_win.theme.font_bold);
     SetTextColor(hdc, p.accent_text);
     std::string line1 = g_win.snap.apps[i].id + "  (" + g_win.snap.apps[i].repo + ")  :" +
@@ -863,16 +872,13 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
                         "  [installed " +
                         std::to_string(g_win.snap.apps[i].installed_bins) + "/" +
                         std::to_string(g_win.snap.apps[i].target_bins) + "]";
-    TextOutA(hdc, 36, y + 14, line1.c_str(), static_cast<int>(line1.size()));
+    RECT l1rc = {36, y + 12, dright, y + 36};
+    DrawTextA(hdc, line1.c_str(), -1, &l1rc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     SelectObject(hdc, g_win.theme.font_ui);
     SetTextColor(hdc, p.text);
     std::string detail = format_app_detail(g_win.snap.apps[i]);
-    const bool has_launch = !g_win.snap.apps[i].studio_path.empty();
-    const bool has_start = (!g_win.snap.apps[i].daemon_path.empty() && !g_win.snap.apps[i].port_open);
-    int right_pad = 140 + (has_launch ? 90 : 0) + (has_start ? 82 : 0);
-    int dright = (w > right_pad + 50) ? (w - right_pad) : (w - 36);
     RECT drc = {36, y + 38, dright, y + 66};
-    DrawTextA(hdc, detail.c_str(), -1, &drc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+    DrawTextA(hdc, detail.c_str(), -1, &drc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     y += 92;
   }
   if (g_win.release.active) {
@@ -1213,6 +1219,7 @@ void populate_apps(GtkHubState *st) {
     GtkWidget *desc = gtk_label_new(detail.c_str());
     gtk_label_set_line_wrap(GTK_LABEL(desc), TRUE);
     gtk_widget_set_halign(desc, GTK_ALIGN_START);
+    gtk_widget_set_tooltip_text(desc, detail.c_str());
     gtk_box_pack_start(GTK_BOX(row), desc, TRUE, TRUE, 0);
 
 #ifdef NHUB_HAS_NUI

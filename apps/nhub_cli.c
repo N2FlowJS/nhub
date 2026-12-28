@@ -786,11 +786,12 @@ int main(int argc, char **argv) {
             a, app_dir, is_win, &found,
             studio_bin, sizeof(studio_bin), daemon_bin, sizeof(daemon_bin));
         bool running = nhub_probe_localhost_port(a->default_port);
-        printf("%-8s  installed=%llu/%llu  port=%u  running=%s  daemon=%s  studio=%s\n",
+        printf("%-8s  installed=%llu/%llu  port=%u  running=%s  daemon=%s  studio=%s  dir=%s\n",
                a->id, (unsigned long long)found, (unsigned long long)total,
                (unsigned int)a->default_port, running ? "true" : "false",
                daemon_bin[0] ? daemon_bin : "none",
-               studio_bin[0] ? studio_bin : "none");
+               studio_bin[0] ? studio_bin : "none",
+               app_dir);
       }
     }
     nhub_registry_free(&reg);

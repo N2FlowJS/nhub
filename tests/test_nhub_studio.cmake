@@ -485,9 +485,13 @@ if(NHUB_PY3 AND NOT WIN32)
     string(JSON path_tot GET "${OUT_PATH_P}" total_installed)
     string(JSON path_dir0 GET "${OUT_PATH_P}" apps 0 resolved_bin_dir)
     string(JSON path_dir1 GET "${OUT_PATH_P}" apps 1 resolved_bin_dir)
+    string(JSON path_det0 GET "${OUT_PATH_P}" apps 0 detail)
     if(NOT path_tot EQUAL 2 OR
        NOT path_dir0 STREQUAL "${PATH_BIN_DIR}" OR
-       NOT path_dir1 STREQUAL "${PATH_BIN_DIR}")
+       NOT path_dir1 STREQUAL "${PATH_BIN_DIR}" OR
+       NOT path_det0 MATCHES "\\[dir: " OR
+       NOT path_det0 MATCHES "\\[ok: nbased\\]" OR
+       NOT path_det0 MATCHES "\\[missing: ")
       message(FATAL_ERROR "Unexpected PATH auto-discovery JSON: ${OUT_PATH_P}")
     endif()
   endif()
