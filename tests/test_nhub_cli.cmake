@@ -3,7 +3,7 @@ if(NOT DEFINED PROG)
 endif()
 
 execute_process(COMMAND "${PROG}" --version RESULT_VARIABLE rc OUTPUT_VARIABLE out)
-if(NOT rc EQUAL 0 OR NOT out MATCHES "nhub-cli 0\\.1\\.0")
+if(NOT rc EQUAL 0 OR NOT out MATCHES "nhub-cli [0-9]+\\.[0-9]+\\.[0-9]+")
   message(FATAL_ERROR "nhub-cli --version failed: ${rc} ${out}")
 endif()
 

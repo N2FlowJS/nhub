@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-28
+
 ### Fixed
 - **Mixed-Directory `nhub-cli status` & Invalid SemVer CLI Smoke Tests (`tests/test_nhub_cli.cmake`)**: Verify `nhub-cli status` counts regular binaries while ignoring subdirectories matching binary names (`nbase` `installed=1/5`, `nflow` `installed=1/4` on both POSIX and Windows), and verify `nhub-cli check` rejects invalid semver arguments (`not-a-semver`, `v`).
 - **Regular-File & Asset-Name Guards in `nhub_count_installed_bins()` + SemVer Input Check in `nhub_check_update()` (`src/registry.c`, `tests/test_nhub.c`)**: Switched `nhub_count_installed_bins()` from `fopen()` to `stat()`/`S_ISREG()` (`_stat`/`_S_IFREG` on Windows) so subdirectories matching binary names are not counted as installed binaries, validated binary names via `nhub_valid_asset_name()`, and rejected empty/non-numeric semver strings in `nhub_check_update()`, with unit tests covering invalid semver, directory collision, and traversal names.
