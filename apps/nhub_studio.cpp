@@ -38,6 +38,8 @@ struct AppViewItem {
   std::vector<std::string> missing_names;
   std::string studio_bin;
   std::string studio_path;
+  std::string daemon_bin;
+  std::string daemon_path;
   std::string description;
   std::string releases_url;
 };
@@ -182,8 +184,65 @@ struct HubSnapshot {
   std::vector<AppViewItem> apps;
 };
 
+bool is_daemon_bin_name(const std::string &app_id, const char *bname) {
+  if (app_id.empty() || !bname || bname[0] == '\0') return false;
+  if (std::strstr(bname, "-studio") != nullptr ||
+      std::strstr(bname, "-cli") != nullptr ||
+      std::strstr(bname, "-mcp") != nullptr ||
+      std::strstr(bname, "-backup") != nullptr) {
+    return false;
+  }
+  const std::string expected = app_id + "d";
+  return std::strcmp(bname, expected.c_str()) == 0 ||
+         std::strcmp(bname, (expected + ".exe").c_str()) == 0;
+}
+
+bool any_app_bin_in_dir(const nhub_registry_app_t *a, const std::string &dir, bool is_windows) {
+  if (!a || dir.empty()) return false;
+  const size_t n = is_windows ? a->windows_bin_count : a->linux_bin_count;
+  for (size_t i = 0U; i < n; i++) {
+    const char *bname = is_windows ? a->windows_bins[i] : a->linux_bins[i];
+    if (is_regular_file_in_dir(dir, bname)) return true;
+  }
+  return false;
+}
+
+std::string resolve_app_bin_dir(const nhub_registry_app_t *a, const std::string &primary_dir,
+                                bool is_windows, bool allow_prefix_fallback) {
+  if (any_app_bin_in_dir(a, primary_dir, is_windows) || !allow_prefix_fallback || !a) {
+    return primary_dir;
+  }
+  std::vector<std::string> candidates;
+  const std::string app_id(a->id);
+  const std::string exe_dir = executable_dir();
+#ifdef _WIN32
+  const char *local_app = std::getenv("LOCALAPPDATA");
+  if (local_app && local_app[0] != '\0') {
+    candidates.push_back(std::string(local_app) + "\\" + app_id + "\\bin");
+  }
+  if (!exe_dir.empty()) {
+    candidates.push_back(exe_dir + "\\..\\..\\" + app_id + "\\bin");
+  }
+#else
+  const char *home = std::getenv("HOME");
+  if (home && home[0] != '\0') {
+    candidates.push_back(std::string(home) + "/.local/share/" + app_id + "/bin");
+  }
+  if (!exe_dir.empty()) {
+    candidates.push_back(exe_dir + "/../../" + app_id + "/bin");
+  }
+#endif
+  for (const std::string &cand : candidates) {
+    if (any_app_bin_in_dir(a, cand, is_windows)) {
+      return cand;
+    }
+  }
+  return primary_dir;
+}
+
 HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json",
-                              const char *bin_dir = ".") {
+                              const char *bin_dir = ".",
+                              bool allow_prefix_fallback = false) {
   HubSnapshot snap;
   snap.bin_dir = (bin_dir && bin_dir[0] != '\0') ? bin_dir : ".";
 #ifdef _WIN32
@@ -205,14 +264,19 @@ HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json",
       item.linux_bins = a->linux_bin_count;
       item.win_bins = a->windows_bin_count;
       item.target_bins = is_windows ? a->windows_bin_count : a->linux_bin_count;
-      item.installed_bins = nhub_count_installed_bins(a, snap.bin_dir.c_str(), is_windows);
+      const std::string app_dir = resolve_app_bin_dir(a, snap.bin_dir, is_windows, allow_prefix_fallback);
+      item.installed_bins = nhub_count_installed_bins(a, app_dir.c_str(), is_windows);
       for (size_t b = 0U; b < item.target_bins; b++) {
         const char *bname = is_windows ? a->windows_bins[b] : a->linux_bins[b];
-        if (is_regular_file_in_dir(snap.bin_dir, bname)) {
+        if (is_regular_file_in_dir(app_dir, bname)) {
           item.installed_names.emplace_back(bname);
           if (item.studio_bin.empty() && bname && std::strstr(bname, "-studio") != nullptr) {
             item.studio_bin = bname;
-            item.studio_path = join_path_in_dir(snap.bin_dir, bname);
+            item.studio_path = join_path_in_dir(app_dir, bname);
+          }
+          if (item.daemon_bin.empty() && is_daemon_bin_name(item.id, bname)) {
+            item.daemon_bin = bname;
+            item.daemon_path = join_path_in_dir(app_dir, bname);
           }
         } else {
           item.missing_names.emplace_back(bname);
@@ -242,6 +306,11 @@ HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json",
     if (is_regular_file_in_dir(snap.bin_dir, fallback_studio.c_str())) {
       item.studio_bin = fallback_studio;
       item.studio_path = join_path_in_dir(snap.bin_dir, fallback_studio.c_str());
+    }
+    std::string fallback_daemon = item.id + (is_windows ? "d.exe" : "d");
+    if (is_regular_file_in_dir(snap.bin_dir, fallback_daemon.c_str())) {
+      item.daemon_bin = fallback_daemon;
+      item.daemon_path = join_path_in_dir(snap.bin_dir, fallback_daemon.c_str());
     }
     item.description = builtin[i].summary;
     item.releases_url = std::string("https://github.com/") + builtin[i].repo + "/releases";
@@ -656,9 +725,11 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
     std::string esc_id = json_escape(a.id);
     std::string esc_repo = json_escape(a.repo);
     std::string esc_studio = json_escape(a.studio_bin);
+    std::string esc_daemon = json_escape(a.daemon_bin);
     std::printf(
         "%s{\"id\":\"%s\",\"repo\":\"%s\",\"port\":%u,\"port_open\":%s,"
         "\"studio_bin\":\"%s\",\"studio_ready\":%s,"
+        "\"daemon_bin\":\"%s\",\"daemon_ready\":%s,"
         "\"installed_bins\":%llu,\"target_bins\":%llu,\"missing_bins\":%llu,\"installed\":",
         i == 0U ? "" : ",",
         esc_id.c_str(),
@@ -667,6 +738,8 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
         a.port_open ? "true" : "false",
         esc_studio.c_str(),
         a.studio_bin.empty() ? "false" : "true",
+        esc_daemon.c_str(),
+        a.daemon_bin.empty() ? "false" : "true",
         static_cast<unsigned long long>(a.installed_bins),
         static_cast<unsigned long long>(a.target_bins),
         static_cast<unsigned long long>(a.missing_names.size()));
@@ -718,7 +791,9 @@ constexpr int ID_BTN_RELOAD = 102;
 constexpr int ID_BTN_OPEN_RELEASE = 103;
 constexpr int ID_BTN_BASE = 200;
 constexpr int ID_BTN_LAUNCH_BASE = 300;
+constexpr int ID_BTN_DAEMON_BASE = 450;
 constexpr UINT_PTR ID_TIMER_REFRESH = 401;
+constexpr UINT_PTR ID_TIMER_QUICK_PROBE = 402;
 
 struct WinState {
   bool dark = false;
@@ -734,6 +809,7 @@ struct WinState {
   HWND btn_open_release = nullptr;
   std::vector<HWND> btn_releases;
   std::vector<HWND> btn_launches;
+  std::vector<HWND> btn_daemons;
 };
 
 static WinState g_win;
@@ -754,8 +830,12 @@ void layout_win_controls(HWND hwnd) {
     if (g_win.btn_releases[i]) {
       MoveWindow(g_win.btn_releases[i], w - 126, y + 24, 90, 28, TRUE);
     }
-    if (i < g_win.btn_launches.size() && g_win.btn_launches[i]) {
+    const bool has_launch = (i < g_win.btn_launches.size() && g_win.btn_launches[i] != nullptr);
+    if (has_launch) {
       MoveWindow(g_win.btn_launches[i], w - 216, y + 24, 82, 28, TRUE);
+    }
+    if (i < g_win.btn_daemons.size() && g_win.btn_daemons[i]) {
+      MoveWindow(g_win.btn_daemons[i], w - (has_launch ? 298 : 208), y + 24, 74, 28, TRUE);
     }
     y += 92;
   }
@@ -773,6 +853,10 @@ void rebuild_release_buttons(HWND hwnd) {
     if (b) DestroyWindow(b);
   }
   g_win.btn_launches.clear();
+  for (HWND b : g_win.btn_daemons) {
+    if (b) DestroyWindow(b);
+  }
+  g_win.btn_daemons.clear();
   if (g_win.btn_open_release) {
     DestroyWindow(g_win.btn_open_release);
     g_win.btn_open_release = nullptr;
@@ -783,8 +867,17 @@ void rebuild_release_buttons(HWND hwnd) {
   if (w < 320) w = 320;
   int y = 160;
   for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
+    const bool has_launch = !g_win.snap.apps[i].studio_path.empty();
+    HWND db = nullptr;
+    if (!g_win.snap.apps[i].daemon_path.empty() && !g_win.snap.apps[i].port_open) {
+      db = CreateWindowW(L"BUTTON", L"Start", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                         w - (has_launch ? 298 : 208), y + 24, 74, 28, hwnd,
+                         reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_DAEMON_BASE + static_cast<int>(i))),
+                         nullptr, nullptr);
+    }
+    g_win.btn_daemons.push_back(db);
     HWND lb = nullptr;
-    if (!g_win.snap.apps[i].studio_path.empty()) {
+    if (has_launch) {
       lb = CreateWindowW(L"BUTTON", L"Launch", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                          w - 216, y + 24, 82, 28, hwnd,
                          reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_LAUNCH_BASE + static_cast<int>(i))),
@@ -876,7 +969,9 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     SelectObject(hdc, g_win.theme.font_ui);
     SetTextColor(hdc, p.text);
     std::string detail = format_app_detail(g_win.snap.apps[i]);
-    int right_pad = g_win.snap.apps[i].studio_path.empty() ? 140 : 230;
+    const bool has_launch = !g_win.snap.apps[i].studio_path.empty();
+    const bool has_start = (!g_win.snap.apps[i].daemon_path.empty() && !g_win.snap.apps[i].port_open);
+    int right_pad = 140 + (has_launch ? 90 : 0) + (has_start ? 82 : 0);
     int dright = (w > right_pad + 50) ? (w - right_pad) : (w - 36);
     RECT drc = {36, y + 38, dright, y + 66};
     DrawTextA(hdc, detail.c_str(), -1, &drc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -941,7 +1036,12 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     }
     case WM_TIMER:
-      if (wp == ID_TIMER_REFRESH && refresh_hub_ports(&g_win.snap)) {
+      if (wp == ID_TIMER_QUICK_PROBE) {
+        KillTimer(hwnd, ID_TIMER_QUICK_PROBE);
+      }
+      if ((wp == ID_TIMER_REFRESH || wp == ID_TIMER_QUICK_PROBE) && refresh_hub_ports(&g_win.snap)) {
+        rebuild_release_buttons(hwnd);
+        layout_win_controls(hwnd);
         InvalidateRect(hwnd, nullptr, TRUE);
       }
       return 0;
@@ -952,7 +1052,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_COMMAND: {
       int id = LOWORD(wp);
       if (id == ID_BTN_RELOAD) {
-        g_win.snap = load_hub_snapshot(g_win.opts.registry_path.c_str(), g_win.opts.bin_dir.c_str());
+        g_win.snap = load_hub_snapshot(g_win.opts.registry_path.c_str(), g_win.opts.bin_dir.c_str(), !g_win.opts.custom_bin_dir);
         g_win.release = load_release_view(g_win.opts);
         g_win.status_text = "Reloaded registry and probed localhost service ports.";
         rebuild_release_buttons(hwnd);
@@ -997,6 +1097,18 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
+      if (id >= ID_BTN_DAEMON_BASE &&
+          static_cast<size_t>(id - ID_BTN_DAEMON_BASE) < g_win.snap.apps.size()) {
+        const auto &app = g_win.snap.apps[static_cast<size_t>(id - ID_BTN_DAEMON_BASE)];
+        bool ok = launch_executable_detached(app.daemon_path);
+        g_win.status_text = ok ? ("Started " + app.daemon_bin + " (probing :" + std::to_string(app.port) + ")...")
+                               : ("Failed to start " + app.daemon_bin + ".");
+        if (ok) {
+          SetTimer(hwnd, ID_TIMER_QUICK_PROBE, 200, nullptr);
+        }
+        InvalidateRect(hwnd, nullptr, TRUE);
+        return 0;
+      }
       break;
     }
     case WM_PAINT: {
@@ -1008,6 +1120,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_DESTROY:
       KillTimer(hwnd, ID_TIMER_REFRESH);
+      KillTimer(hwnd, ID_TIMER_QUICK_PROBE);
 #ifdef NHUB_HAS_NUI
       g_win.theme.destroy();
 #endif
@@ -1040,13 +1153,13 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     return 0;
   }
   if (opts.dump_status) {
-    HubSnapshot snap = load_hub_snapshot(opts.registry_path.c_str(), opts.bin_dir.c_str());
+    HubSnapshot snap = load_hub_snapshot(opts.registry_path.c_str(), opts.bin_dir.c_str(), !opts.custom_bin_dir);
     ReleaseViewState rv = load_release_view(opts);
     print_hub_status_json(snap, &rv);
     return 0;
   }
   g_win.opts = opts;
-  g_win.snap = load_hub_snapshot(g_win.opts.registry_path.c_str(), g_win.opts.bin_dir.c_str());
+  g_win.snap = load_hub_snapshot(g_win.opts.registry_path.c_str(), g_win.opts.bin_dir.c_str(), !g_win.opts.custom_bin_dir);
   g_win.release = load_release_view(g_win.opts);
   WNDCLASSW wc = {};
   wc.lpfnWndProc = hub_wndproc;
@@ -1091,6 +1204,7 @@ struct GtkHubState {
   GtkWidget *status_label = nullptr;
   HubSnapshot snap;
   ReleaseViewState release;
+  guint quick_timer_id = 0U;
 };
 
 void set_gtk_status(GtkHubState *st, const std::string &msg) {
@@ -1127,6 +1241,36 @@ void on_launch_app(GtkButton *btn, gpointer data) {
   if (!exe || exe[0] == '\0') return;
   bool ok = launch_executable_detached(exe);
   set_gtk_status(st, ok ? (std::string("Launched ") + exe + ".") : (std::string("Failed to launch ") + exe + "."));
+}
+
+void populate_apps(GtkHubState *st);
+
+gboolean on_quick_probe_timer(gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (st) {
+    st->quick_timer_id = 0U;
+    if (refresh_hub_ports(&st->snap)) {
+      populate_apps(st);
+    }
+  }
+  return G_SOURCE_REMOVE;
+}
+
+void on_start_daemon(GtkButton *btn, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  const char *exe = btn ? static_cast<const char *>(g_object_get_data(G_OBJECT(btn), "daemon-path")) : nullptr;
+  const char *bname = btn ? static_cast<const char *>(g_object_get_data(G_OBJECT(btn), "daemon-bin")) : nullptr;
+  if (!exe || exe[0] == '\0') return;
+  const std::string label = (bname && bname[0] != '\0') ? bname : exe;
+  bool ok = launch_executable_detached(exe);
+  set_gtk_status(st, ok ? ("Started " + label + " (probing port)...") : ("Failed to start " + label + "."));
+  if (ok && st) {
+    if (st->quick_timer_id != 0U) {
+      g_source_remove(st->quick_timer_id);
+      st->quick_timer_id = 0U;
+    }
+    st->quick_timer_id = g_timeout_add(200, on_quick_probe_timer, st);
+  }
 }
 
 void on_toggle_theme(GtkButton *, gpointer data) {
@@ -1196,6 +1340,18 @@ void populate_apps(GtkHubState *st) {
       gtk_box_pack_end(GTK_BOX(row), lbtn, FALSE, FALSE, 0);
     }
 
+    if (!app.daemon_path.empty() && !app.port_open) {
+#ifdef NHUB_HAS_NUI
+      GtkWidget *dbtn = nui::gtk3::make_primary_button("Start");
+#else
+      GtkWidget *dbtn = gtk_button_new_with_label("Start");
+#endif
+      g_object_set_data_full(G_OBJECT(dbtn), "daemon-path", g_strdup(app.daemon_path.c_str()), g_free);
+      g_object_set_data_full(G_OBJECT(dbtn), "daemon-bin", g_strdup(app.daemon_bin.c_str()), g_free);
+      g_signal_connect(dbtn, "clicked", G_CALLBACK(on_start_daemon), st);
+      gtk_box_pack_end(GTK_BOX(row), dbtn, FALSE, FALSE, 0);
+    }
+
     gtk_box_pack_start(GTK_BOX(card), row, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(st->apps_box), card, FALSE, FALSE, 0);
   }
@@ -1204,7 +1360,7 @@ void populate_apps(GtkHubState *st) {
 
 void on_reload_registry(GtkButton *, gpointer data) {
   auto *st = static_cast<GtkHubState *>(data);
-  st->snap = load_hub_snapshot(st->opts.registry_path.c_str(), st->opts.bin_dir.c_str());
+  st->snap = load_hub_snapshot(st->opts.registry_path.c_str(), st->opts.bin_dir.c_str(), !st->opts.custom_bin_dir);
   st->release = load_release_view(st->opts);
   if (st->release_label) {
     std::string rsum = format_release_summary(st->release);
@@ -1238,7 +1394,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (opts.dump_status) {
-    HubSnapshot snap = load_hub_snapshot(opts.registry_path.c_str(), opts.bin_dir.c_str());
+    HubSnapshot snap = load_hub_snapshot(opts.registry_path.c_str(), opts.bin_dir.c_str(), !opts.custom_bin_dir);
     ReleaseViewState rv = load_release_view(opts);
     print_hub_status_json(snap, &rv);
     return 0;
@@ -1251,7 +1407,7 @@ int main(int argc, char **argv) {
 
   GtkHubState st;
   st.opts = opts;
-  st.snap = load_hub_snapshot(st.opts.registry_path.c_str(), st.opts.bin_dir.c_str());
+  st.snap = load_hub_snapshot(st.opts.registry_path.c_str(), st.opts.bin_dir.c_str(), !st.opts.custom_bin_dir);
   st.release = load_release_view(st.opts);
 
   st.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
@@ -1366,6 +1522,10 @@ int main(int argc, char **argv) {
   gtk_widget_show_all(st.window);
   gtk_main();
   g_source_remove(timer_id);
+  if (st.quick_timer_id != 0U) {
+    g_source_remove(st.quick_timer_id);
+    st.quick_timer_id = 0U;
+  }
   return 0;
 }
 

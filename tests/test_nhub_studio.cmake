@@ -361,14 +361,18 @@ if(NOT RC_DSUM EQUAL 0 OR NOT OUT_DSUM MATCHES "\"status\":\"error\"" OR NOT OUT
   message(FATAL_ERROR "Expected directory rejection for --checksums: ${OUT_DSUM}")
 endif()
 
-# Studio launcher discovery (studio_ready / studio_bin) & port_open JSON fields
+# Studio + daemon launcher discovery (studio_ready / studio_bin / daemon_ready / daemon_bin) & port_open JSON fields
 set(LAUNCH_BIN_DIR "${CMAKE_CURRENT_BINARY_DIR}/nhub_studio_launch_bins")
 file(REMOVE_RECURSE "${LAUNCH_BIN_DIR}")
 file(MAKE_DIRECTORY "${LAUNCH_BIN_DIR}")
 if(WIN32)
+  file(WRITE "${LAUNCH_BIN_DIR}/nbased.exe" "")
   file(WRITE "${LAUNCH_BIN_DIR}/nbase-studio.exe" "")
+  file(WRITE "${LAUNCH_BIN_DIR}/nflow-cli.exe" "")
 else()
+  file(WRITE "${LAUNCH_BIN_DIR}/nbased" "")
   file(WRITE "${LAUNCH_BIN_DIR}/nbase-studio" "")
+  file(WRITE "${LAUNCH_BIN_DIR}/nflow-cli" "")
 endif()
 execute_process(
   COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --bin-dir "${LAUNCH_BIN_DIR}" --dump-status
@@ -383,10 +387,17 @@ endif()
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
   string(JSON st_nbase_ready GET "${OUT_ST}" apps 0 studio_ready)
   string(JSON st_nbase_bin GET "${OUT_ST}" apps 0 studio_bin)
+  string(JSON st_nbase_dready GET "${OUT_ST}" apps 0 daemon_ready)
+  string(JSON st_nbase_dbin GET "${OUT_ST}" apps 0 daemon_bin)
   string(JSON st_nflow_ready GET "${OUT_ST}" apps 1 studio_ready)
   string(JSON st_nflow_bin GET "${OUT_ST}" apps 1 studio_bin)
-  if(NOT st_nbase_ready OR st_nflow_ready OR NOT st_nbase_bin MATCHES "^nbase-studio(\\.exe)?$" OR NOT st_nflow_bin STREQUAL "")
-    message(FATAL_ERROR "Unexpected studio discovery JSON: ${OUT_ST}")
+  string(JSON st_nflow_dready GET "${OUT_ST}" apps 1 daemon_ready)
+  string(JSON st_nflow_dbin GET "${OUT_ST}" apps 1 daemon_bin)
+  if(NOT st_nbase_ready OR NOT st_nbase_dready OR st_nflow_ready OR st_nflow_dready OR
+     NOT st_nbase_bin MATCHES "^nbase-studio(\\.exe)?$" OR
+     NOT st_nbase_dbin MATCHES "^nbased(\\.exe)?$" OR
+     NOT st_nflow_bin STREQUAL "" OR NOT st_nflow_dbin STREQUAL "")
+    message(FATAL_ERROR "Unexpected studio/daemon discovery JSON: ${OUT_ST}")
   endif()
 endif()
 
