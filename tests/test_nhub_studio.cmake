@@ -499,10 +499,14 @@ endif()
 
 # Verify-file without --asset infers basename and rejects directories cleanly
 set(VF_SAMPLE "${CMAKE_CURRENT_BINARY_DIR}/nhub-sample-artifact.tar.gz")
+set(VF_SUMS "${CMAKE_CURRENT_BINARY_DIR}/nhub-sample-SHA256SUMS.txt")
+set(VF_BAD_SUMS "${CMAKE_CURRENT_BINARY_DIR}/nhub-bad-SHA256SUMS.txt")
 set(VF_DIR "${CMAKE_CURRENT_BINARY_DIR}/nhub_verify_dir_dummy")
 file(WRITE "${VF_SAMPLE}" "nhub-studio-sha256-sample")
 file(MAKE_DIRECTORY "${VF_DIR}")
 file(SHA256 "${VF_SAMPLE}" VF_EXPECTED_HEX)
+file(WRITE "${VF_SUMS}" "${VF_EXPECTED_HEX}  nhub-sample-artifact.tar.gz\n")
+file(WRITE "${VF_BAD_SUMS}" "0000000000000000000000000000000000000000000000000000000000000000  nhub-sample-artifact.tar.gz\n")
 execute_process(
   COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --bin-dir "${VF_DIR}" --verify-file "${VF_SAMPLE}" --dump-status
   RESULT_VARIABLE RC_VF
@@ -510,25 +514,43 @@ execute_process(
   ERROR_VARIABLE ERR_VF
 )
 execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --bin-dir "${VF_DIR}" --checksums "${VF_SUMS}" --verify-file "${VF_SAMPLE}" --dump-status
+  RESULT_VARIABLE RC_VF_OK
+  OUTPUT_VARIABLE OUT_VF_OK
+  ERROR_VARIABLE ERR_VF_OK
+)
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --bin-dir "${VF_DIR}" --checksums "${VF_BAD_SUMS}" --verify-file "${VF_SAMPLE}" --dump-status
+  RESULT_VARIABLE RC_VF_MIS
+  OUTPUT_VARIABLE OUT_VF_MIS
+  ERROR_VARIABLE ERR_VF_MIS
+)
+execute_process(
   COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --bin-dir "${VF_DIR}" --verify-file "${VF_DIR}" --dump-status
   RESULT_VARIABLE RC_VF_DIR
   OUTPUT_VARIABLE OUT_VF_DIR
   ERROR_VARIABLE ERR_VF_DIR
 )
-file(REMOVE "${VF_SAMPLE}")
+file(REMOVE "${VF_SAMPLE}" "${VF_SUMS}" "${VF_BAD_SUMS}")
 file(REMOVE_RECURSE "${VF_DIR}")
-if(NOT RC_VF EQUAL 0 OR NOT RC_VF_DIR EQUAL 0)
-  message(FATAL_ERROR "nhub-studio verify-file check failed (${RC_VF}/${RC_VF_DIR}): ${ERR_VF} ${ERR_VF_DIR}")
+if(NOT RC_VF EQUAL 0 OR NOT RC_VF_OK EQUAL 0 OR NOT RC_VF_MIS EQUAL 0 OR NOT RC_VF_DIR EQUAL 0)
+  message(FATAL_ERROR "nhub-studio verify-file check failed (${RC_VF}/${RC_VF_OK}/${RC_VF_MIS}/${RC_VF_DIR}): ${ERR_VF} ${ERR_VF_OK} ${ERR_VF_MIS} ${ERR_VF_DIR}")
 endif()
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
   string(JSON vf_st GET "${OUT_VF}" release status)
   string(JSON vf_as GET "${OUT_VF}" release asset)
   string(JSON vf_act GET "${OUT_VF}" release actual_sha256)
+  string(JSON vf_ok_st GET "${OUT_VF_OK}" release status)
+  string(JSON vf_ok_exp GET "${OUT_VF_OK}" release expected_sha256)
+  string(JSON vf_mis_st GET "${OUT_VF_MIS}" release status)
   string(JSON vf_dir_st GET "${OUT_VF_DIR}" release status)
   if(NOT vf_st STREQUAL "hashed" OR
      NOT vf_as STREQUAL "nhub-sample-artifact.tar.gz" OR
      NOT vf_act STREQUAL "${VF_EXPECTED_HEX}" OR
+     NOT vf_ok_st STREQUAL "verified" OR
+     NOT vf_ok_exp STREQUAL "${VF_EXPECTED_HEX}" OR
+     NOT vf_mis_st STREQUAL "mismatch" OR
      NOT vf_dir_st STREQUAL "error")
-    message(FATAL_ERROR "Unexpected verify-file JSON (${OUT_VF} / ${OUT_VF_DIR})")
+    message(FATAL_ERROR "Unexpected verify-file JSON (${OUT_VF} / ${OUT_VF_OK} / ${OUT_VF_MIS} / ${OUT_VF_DIR})")
   endif()
 endif()
