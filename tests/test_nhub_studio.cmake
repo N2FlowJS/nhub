@@ -496,3 +496,39 @@ if(NHUB_PY3 AND NOT WIN32)
     endif()
   endif()
 endif()
+
+# Verify-file without --asset infers basename and rejects directories cleanly
+set(VF_SAMPLE "${CMAKE_CURRENT_BINARY_DIR}/nhub-sample-artifact.tar.gz")
+set(VF_DIR "${CMAKE_CURRENT_BINARY_DIR}/nhub_verify_dir_dummy")
+file(WRITE "${VF_SAMPLE}" "nhub-studio-sha256-sample")
+file(MAKE_DIRECTORY "${VF_DIR}")
+file(SHA256 "${VF_SAMPLE}" VF_EXPECTED_HEX)
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --bin-dir "${VF_DIR}" --verify-file "${VF_SAMPLE}" --dump-status
+  RESULT_VARIABLE RC_VF
+  OUTPUT_VARIABLE OUT_VF
+  ERROR_VARIABLE ERR_VF
+)
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --bin-dir "${VF_DIR}" --verify-file "${VF_DIR}" --dump-status
+  RESULT_VARIABLE RC_VF_DIR
+  OUTPUT_VARIABLE OUT_VF_DIR
+  ERROR_VARIABLE ERR_VF_DIR
+)
+file(REMOVE "${VF_SAMPLE}")
+file(REMOVE_RECURSE "${VF_DIR}")
+if(NOT RC_VF EQUAL 0 OR NOT RC_VF_DIR EQUAL 0)
+  message(FATAL_ERROR "nhub-studio verify-file check failed (${RC_VF}/${RC_VF_DIR}): ${ERR_VF} ${ERR_VF_DIR}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON vf_st GET "${OUT_VF}" release status)
+  string(JSON vf_as GET "${OUT_VF}" release asset)
+  string(JSON vf_act GET "${OUT_VF}" release actual_sha256)
+  string(JSON vf_dir_st GET "${OUT_VF_DIR}" release status)
+  if(NOT vf_st STREQUAL "hashed" OR
+     NOT vf_as STREQUAL "nhub-sample-artifact.tar.gz" OR
+     NOT vf_act STREQUAL "${VF_EXPECTED_HEX}" OR
+     NOT vf_dir_st STREQUAL "error")
+    message(FATAL_ERROR "Unexpected verify-file JSON (${OUT_VF} / ${OUT_VF_DIR})")
+  endif()
+endif()

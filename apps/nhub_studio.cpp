@@ -4,6 +4,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <commdlg.h>
 #ifdef NHUB_HAS_NUI
 #include "nui_win32.hpp"
 #endif
@@ -301,6 +302,37 @@ bool equal_hex64_ci(const char *a, const char *b) {
   return diff == 0U;
 }
 
+std::string path_basename(const std::string &path) {
+  size_t pos = path.find_last_of("/\\");
+  if (pos == std::string::npos) return path;
+  return path.substr(pos + 1U);
+}
+
+bool verify_file_into_release_state(const std::string &file_path, ReleaseViewState *rv) {
+  if (!rv || file_path.empty()) return false;
+  rv->active = true;
+  if (rv->asset.empty()) {
+    rv->asset = path_basename(file_path);
+  }
+  char actual[65];
+  if (!nhub_sha256_file(file_path.c_str(), actual)) {
+    rv->actual_sha256.clear();
+    rv->status = "error";
+    rv->error = "failed to hash verify file";
+    return false;
+  }
+  rv->error.clear();
+  rv->actual_sha256 = actual;
+  if (!rv->expected_sha256.empty()) {
+    rv->status = equal_hex64_ci(actual, rv->expected_sha256.c_str())
+                     ? "verified"
+                     : "mismatch";
+  } else {
+    rv->status = "hashed";
+  }
+  return true;
+}
+
 ReleaseViewState load_release_view(const HubCliOptions &opts) {
   ReleaseViewState rv;
   if (opts.release_json_path.empty() && opts.checksums_path.empty() && opts.verify_file_path.empty()) {
@@ -361,20 +393,7 @@ ReleaseViewState load_release_view(const HubCliOptions &opts) {
   }
 
   if (!opts.verify_file_path.empty()) {
-    char actual[65];
-    if (!nhub_sha256_file(opts.verify_file_path.c_str(), actual)) {
-      rv.status = "error";
-      rv.error = "failed to hash verify file";
-      return rv;
-    }
-    rv.actual_sha256 = actual;
-    if (!rv.expected_sha256.empty()) {
-      rv.status = equal_hex64_ci(actual, rv.expected_sha256.c_str())
-                      ? "verified"
-                      : "mismatch";
-    } else {
-      rv.status = "hashed";
-    }
+    (void)verify_file_into_release_state(opts.verify_file_path, &rv);
   }
   return rv;
 }
@@ -692,6 +711,7 @@ namespace {
 constexpr int ID_BTN_THEME = 101;
 constexpr int ID_BTN_RELOAD = 102;
 constexpr int ID_BTN_OPEN_RELEASE = 103;
+constexpr int ID_BTN_VERIFY_FILE = 104;
 constexpr int ID_BTN_BASE = 200;
 constexpr int ID_BTN_LAUNCH_BASE = 300;
 constexpr int ID_BTN_DAEMON_BASE = 450;
@@ -707,6 +727,7 @@ struct WinState {
   nui::win32::Win32Theme theme;
 #endif
   std::string status_text = "Ready.";
+  HWND btn_verify = nullptr;
   HWND btn_reload = nullptr;
   HWND btn_theme = nullptr;
   HWND btn_open_release = nullptr;
@@ -722,6 +743,9 @@ void layout_win_controls(HWND hwnd) {
   GetClientRect(hwnd, &rc);
   int w = rc.right - rc.left;
   if (w < 320) w = 320;
+  if (g_win.btn_verify) {
+    MoveWindow(g_win.btn_verify, w - 304, 22, 88, 26, TRUE);
+  }
   if (g_win.btn_reload) {
     MoveWindow(g_win.btn_reload, w - 208, 22, 84, 26, TRUE);
   }
@@ -827,8 +851,8 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
   SetTextColor(hdc, p.text_muted);
   TextOutW(hdc, 20, 40, L"Central Updater, SHA-256 Verifier & Launcher", 44);
 
-  if (w >= 460) {
-    RECT badge_rc = {w - 306, 22, w - 218, 48};
+  if (w >= 560) {
+    RECT badge_rc = {w - 402, 22, w - 314, 48};
     nui::win32::draw_badge(hdc, badge_rc, L"READY", g_win.theme.font_bold, p, true);
   }
 
@@ -928,6 +952,9 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 #ifdef NHUB_HAS_NUI
       g_win.theme.init("nhub");
 #endif
+      g_win.btn_verify = CreateWindowW(L"BUTTON", L"Verify File", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                       0, 0, 88, 26, hwnd,
+                                       reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_VERIFY_FILE)), nullptr, nullptr);
       g_win.btn_reload = CreateWindowW(L"BUTTON", L"Reload", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                        0, 0, 84, 26, hwnd,
                                        reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_RELOAD)), nullptr, nullptr);
@@ -955,6 +982,38 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_COMMAND: {
       int id = LOWORD(wp);
+      if (id == ID_BTN_VERIFY_FILE) {
+        wchar_t wpath[MAX_PATH] = {0};
+        OPENFILENAMEW ofn;
+        std::memset(&ofn, 0, sizeof(ofn));
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = hwnd;
+        ofn.lpstrFilter = L"All Files\0*.*\0Executables & Archives\0*.exe;*.msi;*.zip;*.tar.gz\0";
+        ofn.lpstrFile = wpath;
+        ofn.nMaxFile = MAX_PATH;
+        ofn.lpstrTitle = L"Select File for SHA-256 Verification";
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        if (GetOpenFileNameW(&ofn)) {
+          char narrow[MAX_PATH * 3] = {0};
+          int n = WideCharToMultiByte(CP_ACP, 0, wpath, -1, narrow, static_cast<int>(sizeof(narrow)), nullptr, nullptr);
+          if (n > 0 && narrow[0] != '\0') {
+            g_win.opts.verify_file_path = narrow;
+            if (g_win.opts.asset_name.empty()) {
+              g_win.release.asset = path_basename(narrow);
+            }
+            if (verify_file_into_release_state(narrow, &g_win.release)) {
+              g_win.status_text = "[" + g_win.release.status + "] " + g_win.release.asset +
+                                  " sha256=" + g_win.release.actual_sha256;
+            } else {
+              g_win.status_text = "Verify failed: " + g_win.release.error;
+            }
+            rebuild_release_buttons(hwnd);
+            layout_win_controls(hwnd);
+            InvalidateRect(hwnd, nullptr, TRUE);
+          }
+        }
+        return 0;
+      }
       if (id == ID_BTN_RELOAD) {
         g_win.snap = load_hub_snapshot(g_win.opts.registry_path.c_str(), g_win.opts.bin_dir.c_str(), !g_win.opts.custom_bin_dir);
         g_win.release = load_release_view(g_win.opts);
@@ -1104,7 +1163,9 @@ struct GtkHubState {
   GtkWidget *kpi_running = nullptr;
   GtkWidget *kpi_source = nullptr;
   GtkWidget *kpi_installed = nullptr;
+  GtkWidget *release_card = nullptr;
   GtkWidget *release_label = nullptr;
+  GtkWidget *release_open_btn = nullptr;
   GtkWidget *status_label = nullptr;
   HubSnapshot snap;
   ReleaseViewState release;
@@ -1263,6 +1324,49 @@ void populate_apps(GtkHubState *st) {
   gtk_widget_show_all(st->apps_box);
 }
 
+void on_verify_file(GtkButton *, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st || !st->window) return;
+  GtkWidget *dlg = gtk_file_chooser_dialog_new(
+      "Select File for SHA-256 Verification",
+      GTK_WINDOW(st->window),
+      GTK_FILE_CHOOSER_ACTION_OPEN,
+      "_Cancel", GTK_RESPONSE_CANCEL,
+      "_Verify", GTK_RESPONSE_ACCEPT,
+      nullptr);
+  if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+    char *fname = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
+    if (fname && fname[0] != '\0') {
+      st->opts.verify_file_path = fname;
+      if (st->opts.asset_name.empty()) {
+        st->release.asset = path_basename(st->opts.verify_file_path);
+      }
+      bool ok = verify_file_into_release_state(st->opts.verify_file_path, &st->release);
+      if (st->release_label) {
+        std::string rsum = format_release_summary(st->release);
+        gtk_label_set_text(GTK_LABEL(st->release_label), rsum.c_str());
+        std::string tip = rsum + (st->release.actual_sha256.empty() ? "" : ("\nSHA-256: " + st->release.actual_sha256));
+        gtk_widget_set_tooltip_text(st->release_label, tip.c_str());
+      }
+      if (st->release_card) {
+        gtk_widget_set_no_show_all(st->release_card, FALSE);
+        gtk_widget_show_all(st->release_card);
+        if (st->release_open_btn && st->release.html_url.empty()) {
+          gtk_widget_hide(st->release_open_btn);
+        }
+      }
+      if (ok) {
+        set_gtk_status(st, "[" + st->release.status + "] " + st->release.asset +
+                               " sha256=" + st->release.actual_sha256);
+      } else {
+        set_gtk_status(st, "Verify failed: " + st->release.error);
+      }
+    }
+    if (fname) g_free(fname);
+  }
+  gtk_widget_destroy(dlg);
+}
+
 void on_reload_registry(GtkButton *, gpointer data) {
   auto *st = static_cast<GtkHubState *>(data);
   st->snap = load_hub_snapshot(st->opts.registry_path.c_str(), st->opts.bin_dir.c_str(), !st->opts.custom_bin_dir);
@@ -1270,6 +1374,19 @@ void on_reload_registry(GtkButton *, gpointer data) {
   if (st->release_label) {
     std::string rsum = format_release_summary(st->release);
     gtk_label_set_text(GTK_LABEL(st->release_label), rsum.c_str());
+    std::string tip = rsum + (st->release.actual_sha256.empty() ? "" : ("\nSHA-256: " + st->release.actual_sha256));
+    gtk_widget_set_tooltip_text(st->release_label, tip.c_str());
+  }
+  if (st->release_card) {
+    if (st->release.active) {
+      gtk_widget_set_no_show_all(st->release_card, FALSE);
+      gtk_widget_show_all(st->release_card);
+      if (st->release_open_btn && st->release.html_url.empty()) {
+        gtk_widget_hide(st->release_open_btn);
+      }
+    } else {
+      gtk_widget_hide(st->release_card);
+    }
   }
   populate_apps(st);
   set_gtk_status(st, "Reloaded registry and probed localhost service ports.");
@@ -1331,6 +1448,10 @@ int main(int argc, char **argv) {
 #ifdef NHUB_HAS_NUI
   gtk_box_pack_start(GTK_BOX(right_box), nui::gtk3::make_badge("READY", true), FALSE, FALSE, 0);
 #endif
+  GtkWidget *verify_btn = gtk_button_new_with_label("Verify File");
+  g_signal_connect(verify_btn, "clicked", G_CALLBACK(on_verify_file), &st);
+  gtk_box_pack_start(GTK_BOX(right_box), verify_btn, FALSE, FALSE, 0);
+
   GtkWidget *reload_btn = gtk_button_new_with_label("Reload");
   g_signal_connect(reload_btn, "clicked", G_CALLBACK(on_reload_registry), &st);
   gtk_box_pack_start(GTK_BOX(right_box), reload_btn, FALSE, FALSE, 0);
@@ -1375,33 +1496,39 @@ int main(int argc, char **argv) {
   gtk_box_pack_start(GTK_BOX(body), st.apps_box, TRUE, TRUE, 0);
 
   populate_apps(&st);
-  if (st.release.active) {
+  {
     std::string rtitle = "Release & Checksum Verification";
 #ifdef NHUB_HAS_NUI
-    GtkWidget *rcard = nui::gtk3::make_card(rtitle.c_str());
+    st.release_card = nui::gtk3::make_card(rtitle.c_str());
 #else
-    GtkWidget *rcard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    st.release_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     GtkWidget *rh = gtk_label_new(rtitle.c_str());
     gtk_widget_set_halign(rh, GTK_ALIGN_START);
-    gtk_box_pack_start(GTK_BOX(rcard), rh, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(st.release_card), rh, FALSE, FALSE, 0);
 #endif
     GtkWidget *rrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
     std::string rsum = format_release_summary(st.release);
     st.release_label = gtk_label_new(rsum.c_str());
     gtk_label_set_line_wrap(GTK_LABEL(st.release_label), TRUE);
     gtk_widget_set_halign(st.release_label, GTK_ALIGN_START);
-    gtk_box_pack_start(GTK_BOX(rrow), st.release_label, TRUE, TRUE, 0);
-    if (!st.release.html_url.empty()) {
-#ifdef NHUB_HAS_NUI
-      GtkWidget *rbtn = nui::gtk3::make_primary_button("Open Release");
-#else
-      GtkWidget *rbtn = gtk_button_new_with_label("Open Release");
-#endif
-      g_signal_connect(rbtn, "clicked", G_CALLBACK(on_open_release_state), &st);
-      gtk_box_pack_end(GTK_BOX(rrow), rbtn, FALSE, FALSE, 0);
+    if (!rsum.empty()) {
+      std::string tip = rsum + (st.release.actual_sha256.empty() ? "" : ("\nSHA-256: " + st.release.actual_sha256));
+      gtk_widget_set_tooltip_text(st.release_label, tip.c_str());
     }
-    gtk_box_pack_start(GTK_BOX(rcard), rrow, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(body), rcard, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(rrow), st.release_label, TRUE, TRUE, 0);
+#ifdef NHUB_HAS_NUI
+    st.release_open_btn = nui::gtk3::make_primary_button("Open Release");
+#else
+    st.release_open_btn = gtk_button_new_with_label("Open Release");
+#endif
+    g_signal_connect(st.release_open_btn, "clicked", G_CALLBACK(on_open_release_state), &st);
+    gtk_box_pack_end(GTK_BOX(rrow), st.release_open_btn, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(st.release_card), rrow, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(body), st.release_card, FALSE, FALSE, 0);
+    if (!st.release.active) {
+      gtk_widget_set_no_show_all(st.release_card, TRUE);
+      gtk_widget_hide(st.release_card);
+    }
   }
 
   GtkWidget *ftr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -1425,6 +1552,9 @@ int main(int argc, char **argv) {
 
   guint timer_id = g_timeout_add(3000, on_refresh_timer, &st);
   gtk_widget_show_all(st.window);
+  if (st.release_open_btn && st.release.html_url.empty()) {
+    gtk_widget_hide(st.release_open_btn);
+  }
   gtk_main();
   g_source_remove(timer_id);
   if (st.quick_timer_id != 0U) {
