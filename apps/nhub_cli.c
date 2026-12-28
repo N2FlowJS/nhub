@@ -15,7 +15,7 @@ static void print_usage(void) {
   printf("                                             Check if update is available for app\n");
   printf("  nhub-cli status <apps.json> <bin-dir> [--json]\n");
   printf("                                             Check installed binaries in directory\n");
-  printf("  nhub-cli cmp <a> <b>                       Compare two semver strings\n");
+  printf("  nhub-cli cmp <a> <b> [--json]              Compare two semver strings\n");
   printf("  nhub-cli sha256 <file> [--json]            Compute SHA-256 digest of a file\n");
   printf("  nhub-cli verify <file> <hex|SHA256SUMS> [--json]\n");
   printf("                                             Verify file against hex or SHA256SUMS.txt\n");
@@ -183,9 +183,19 @@ int main(int argc, char **argv) {
     }
     return 0;
   }
-  if (argc == 4 && strcmp(argv[1], "cmp") == 0) {
+  if ((argc == 4 || (argc == 5 && strcmp(argv[4], "--json") == 0)) &&
+      strcmp(argv[1], "cmp") == 0) {
+    const bool json_mode = (argc == 5);
     int c = nhub_cmp_semver(argv[2], argv[3]);
-    printf("%d\n", c);
+    if (json_mode) {
+      fputs("{\"a\":", stdout);
+      json_escape_print(argv[2]);
+      fputs(",\"b\":", stdout);
+      json_escape_print(argv[3]);
+      printf(",\"cmp\":%d,\"update_available\":%s}\n", c, (c < 0) ? "true" : "false");
+    } else {
+      printf("%d\n", c);
+    }
     return 0;
   }
   if ((argc == 3 || (argc == 4 && strcmp(argv[3], "--json") == 0)) &&

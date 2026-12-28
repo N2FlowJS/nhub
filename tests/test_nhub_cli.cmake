@@ -94,6 +94,57 @@ if(NOT rc EQUAL 0 OR NOT out_stripped STREQUAL "0")
   message(FATAL_ERROR "nhub-cli cmp leading-zero failed: ${rc} '${out_stripped}'")
 endif()
 
+execute_process(COMMAND "${PROG}" cmp 1.35.51 v1.35.52 --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0
+   OR NOT out MATCHES "\"a\":\"1\\.35\\.51\""
+   OR NOT out MATCHES "\"b\":\"v1\\.35\\.52\""
+   OR NOT out MATCHES "\"cmp\":-1"
+   OR NOT out MATCHES "\"update_available\":true")
+  message(FATAL_ERROR "nhub-cli cmp --json failed: ${rc} ${out}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON cmp_a ERROR_VARIABLE json_err GET "${out}" a)
+  string(JSON cmp_b ERROR_VARIABLE json_err2 GET "${out}" b)
+  string(JSON cmp_val ERROR_VARIABLE json_err3 GET "${out}" cmp)
+  string(JSON cmp_upd ERROR_VARIABLE json_err4 GET "${out}" update_available)
+  if(json_err OR json_err2 OR json_err3 OR json_err4
+     OR NOT cmp_a STREQUAL "1.35.51"
+     OR NOT cmp_b STREQUAL "v1.35.52"
+     OR NOT cmp_val EQUAL -1
+     OR NOT cmp_upd STREQUAL "ON")
+    message(FATAL_ERROR "nhub-cli cmp --json produced invalid JSON: ${json_err} ${json_err2} ${json_err3} ${json_err4} (cmp=${cmp_val} upd=${cmp_upd}) ${out}")
+  endif()
+endif()
+
+execute_process(COMMAND "${PROG}" cmp 1.35.52 v1.35.52 --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"cmp\":0" OR NOT out MATCHES "\"update_available\":false")
+  message(FATAL_ERROR "nhub-cli cmp --json equal failed: ${rc} ${out}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON cmp_val ERROR_VARIABLE json_err GET "${out}" cmp)
+  string(JSON cmp_upd ERROR_VARIABLE json_err2 GET "${out}" update_available)
+  if(json_err OR json_err2 OR NOT cmp_val EQUAL 0 OR NOT cmp_upd STREQUAL "OFF")
+    message(FATAL_ERROR "nhub-cli cmp --json equal invalid JSON: ${json_err} ${json_err2} ${out}")
+  endif()
+endif()
+
+execute_process(COMMAND "${PROG}" cmp 2.0.0 1.9.9 --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"cmp\":1" OR NOT out MATCHES "\"update_available\":false")
+  message(FATAL_ERROR "nhub-cli cmp --json newer failed: ${rc} ${out}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON cmp_val ERROR_VARIABLE json_err GET "${out}" cmp)
+  string(JSON cmp_upd ERROR_VARIABLE json_err2 GET "${out}" update_available)
+  if(json_err OR json_err2 OR NOT cmp_val EQUAL 1 OR NOT cmp_upd STREQUAL "OFF")
+    message(FATAL_ERROR "nhub-cli cmp --json newer invalid JSON: ${json_err} ${json_err2} ${out}")
+  endif()
+endif()
+
+execute_process(COMMAND "${PROG}" cmp 1.0.0 2.0.0 --bad-flag RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  message(FATAL_ERROR "nhub-cli cmp should reject invalid trailing flag")
+endif()
+
 execute_process(COMMAND "${PROG}" cmp 1.0.0 RESULT_VARIABLE rc)
 if(rc EQUAL 0)
   message(FATAL_ERROR "nhub-cli cmp should fail with missing second argument")
