@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Draft/Prerelease, Hash-Only & Error-Branch Tests in `nhub_studio_smoke` (`tests/test_nhub_studio.cmake`)**: Covered `--release-json` `draft:true` + `prerelease:true` (`status:pending`), `--verify-file` without `--checksums` (`status:hashed`), missing `--asset` (`status:error`), and missing/empty rejections for `--release-json`, `--asset`, `--checksums`, and `--verify-file`.
 - **CRLF `*./` & Spaced/Quoted-Path Tests for `nhub-cli inspect-release --json` (`tests/test_nhub_cli.cmake`)**: Verified `inspect-release --json` handles Windows-style CRLF `SHA256SUMS.txt` with comment lines, uppercase hex, `*./` prefix, and spaces (plus embedded double quotes on POSIX) via `string(JSON)`.
 - **JSON-Escaping Edge-Case Tests for `nhub-cli sha256`/`verify` (`tests/test_nhub_cli.cmake`)**: Added POSIX smoke tests verifying `nhub-cli sha256 <file-with-quotes-and-spaces> --json` and `nhub-cli verify <file-with-quotes> <hex> --json` escape embedded double quotes and round-trip cleanly through `string(JSON)`.
 - **`--json` Output Flag for `nhub-cli cmp` (`apps/nhub_cli.c`, `tests/test_nhub_cli.cmake`)**: Added optional trailing `--json` to `cmp <a> <b> [--json]` (`a`, `b`, `cmp`, `update_available`), completing 100% `--json` parity across every `nhub-cli` command, reusing `json_escape_print()` and updating `print_usage()`; verified JSON fields, `string(JSON)` validity for `<`/`==`/`>`, and invalid trailing flag rejection in `nhub_cli_smoke`.

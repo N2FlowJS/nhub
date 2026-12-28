@@ -218,6 +218,50 @@ if(NOT RC_RV_BAD EQUAL 0 OR NOT OUT_RV_BAD MATCHES "\"status\":\"mismatch\"")
   message(FATAL_ERROR "Expected status=mismatch for tampered file (${RC_RV_BAD}): ${OUT_RV_BAD} ${ERR_RV_BAD}")
 endif()
 
+# Draft + prerelease flags, --verify-file without checksums (status=hashed), and error branches
+set(RV_PRE_JSON "${CMAKE_CURRENT_BINARY_DIR}/nhub_studio_pre_release.json")
+set(RV_PRE_FILE "${CMAKE_CURRENT_BINARY_DIR}/nhub_studio_pre_asset.bin")
+file(WRITE "${RV_PRE_FILE}" "pre-asset-bytes")
+file(WRITE "${RV_PRE_JSON}" "{\"tag_name\":\"v2.0.0-rc.1\",\"draft\":true,\"prerelease\":true,\"html_url\":\"https://github.com/N2FlowJS/nbase/releases/tag/v2.0.0-rc.1\",\"assets\":[{\"name\":\"nbase-linux.tar.gz\",\"size\":15,\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v2.0.0-rc.1/nbase-linux.tar.gz\"}]}")
+
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json"
+          --release-json "${RV_PRE_JSON}"
+          --asset "nbase-linux.tar.gz"
+          --dump-status
+  RESULT_VARIABLE RC_PRE
+  OUTPUT_VARIABLE OUT_PRE
+)
+if(NOT RC_PRE EQUAL 0 OR NOT OUT_PRE MATCHES "\"draft\":true" OR NOT OUT_PRE MATCHES "\"prerelease\":true" OR NOT OUT_PRE MATCHES "\"status\":\"pending\"")
+  file(REMOVE "${RV_PRE_JSON}" "${RV_PRE_FILE}")
+  message(FATAL_ERROR "Expected draft/prerelease/pending JSON (${RC_PRE}): ${OUT_PRE}")
+endif()
+
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json"
+          --verify-file "${RV_PRE_FILE}"
+          --dump-status
+  RESULT_VARIABLE RC_HASHED
+  OUTPUT_VARIABLE OUT_HASHED
+)
+file(REMOVE "${RV_PRE_FILE}")
+if(NOT RC_HASHED EQUAL 0 OR NOT OUT_HASHED MATCHES "\"status\":\"hashed\"" OR NOT OUT_HASHED MATCHES "\"actual_sha256\":\"[0-9a-f]+\"")
+  file(REMOVE "${RV_PRE_JSON}")
+  message(FATAL_ERROR "Expected status=hashed JSON (${RC_HASHED}): ${OUT_HASHED}")
+endif()
+
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json"
+          --release-json "${RV_PRE_JSON}"
+          --dump-status
+  RESULT_VARIABLE RC_RERR
+  OUTPUT_VARIABLE OUT_RERR
+)
+file(REMOVE "${RV_PRE_JSON}")
+if(NOT RC_RERR EQUAL 0 OR NOT OUT_RERR MATCHES "\"status\":\"error\"" OR NOT OUT_RERR MATCHES "missing --asset for --release-json")
+  message(FATAL_ERROR "Expected release error JSON (${RC_RERR}): ${OUT_RERR}")
+endif()
+
 execute_process(
   COMMAND "${PROG}" --asset "../evil"
   RESULT_VARIABLE RC_BAD_ASSET
@@ -226,3 +270,17 @@ execute_process(
 if(RC_BAD_ASSET EQUAL 0 OR NOT ERR_BAD_ASSET MATCHES "Invalid --asset name")
   message(FATAL_ERROR "Expected invalid --asset rejection: ${RC_BAD_ASSET} ${ERR_BAD_ASSET}")
 endif()
+
+foreach(missing_flag --release-json --asset --checksums --verify-file)
+  execute_process(COMMAND "${PROG}" "${missing_flag}" RESULT_VARIABLE RC_MF ERROR_VARIABLE ERR_MF)
+  if(RC_MF EQUAL 0 OR NOT ERR_MF MATCHES "Missing value for ${missing_flag}")
+    message(FATAL_ERROR "Expected missing value rejection for ${missing_flag}: ${RC_MF} ${ERR_MF}")
+  endif()
+endforeach()
+
+foreach(empty_flag --release-json --checksums --verify-file)
+  execute_process(COMMAND "${PROG}" "${empty_flag}" "" RESULT_VARIABLE RC_EF ERROR_VARIABLE ERR_EF)
+  if(RC_EF EQUAL 0 OR NOT ERR_EF MATCHES "Empty ${empty_flag} is not allowed")
+    message(FATAL_ERROR "Expected empty value rejection for ${empty_flag}: ${RC_EF} ${ERR_EF}")
+  endif()
+endforeach()
