@@ -346,6 +346,28 @@ int main() {
   CHECK(!validate_registry_manifest_file("", &reg_org, &reg_cnt, &reg_err));
   CHECK(reg_err == "empty registry path");
 
+  /* Cross-platform button role & Win32 classification parity */
+  CHECK(is_primary_studio_button_role(StudioButtonRole::APP_RELEASES));
+  CHECK(is_primary_studio_button_role(StudioButtonRole::APP_LAUNCH));
+  CHECK(is_primary_studio_button_role(StudioButtonRole::APP_START_DAEMON));
+  CHECK(is_primary_studio_button_role(StudioButtonRole::RELEASE_OPEN));
+  CHECK(is_primary_studio_button_role(StudioButtonRole::RELEASE_DOWNLOAD));
+  CHECK(!is_primary_studio_button_role(StudioButtonRole::HEADER_TOOL));
+  CHECK(!is_primary_studio_button_role(StudioButtonRole::RELEASE_CHECKSUMS));
+  CHECK(!is_primary_studio_button_role(StudioButtonRole::RELEASE_NEXT_ASSET));
+  CHECK(!is_primary_studio_button_role(StudioButtonRole::RELEASE_COPY_SHA256));
+  CHECK(!is_primary_studio_button_role(StudioButtonRole::EMPTY_ACTION));
+
+  CHECK(classify_win32_button_role(103, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::RELEASE_OPEN);
+  CHECK(classify_win32_button_role(107, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::RELEASE_DOWNLOAD);
+  CHECK(classify_win32_button_role(108, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::RELEASE_CHECKSUMS);
+  CHECK(classify_win32_button_role(109, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::RELEASE_NEXT_ASSET);
+  CHECK(classify_win32_button_role(110, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::RELEASE_COPY_SHA256);
+  CHECK(classify_win32_button_role(202, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::APP_RELEASES);
+  CHECK(classify_win32_button_role(301, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::APP_LAUNCH);
+  CHECK(classify_win32_button_role(451, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::APP_START_DAEMON);
+  CHECK(classify_win32_button_role(101, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::HEADER_TOOL);
+
   std::remove(valid_reg.c_str());
   std::remove(bad_reg.c_str());
   std::remove(rel_path.c_str());

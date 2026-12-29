@@ -716,6 +716,16 @@ bool pick_open_file_win32(HWND hwnd, const wchar_t *title, const wchar_t *filter
   return out;
 }
 
+HWND make_win_button(HWND hwnd, const wchar_t *text, int id, int x, int y, int w, int h) {
+#ifdef NHUB_HAS_NUI
+  const DWORD style = WS_CHILD | WS_VISIBLE | BS_OWNERDRAW;
+#else
+  const DWORD style = WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON;
+#endif
+  return CreateWindowW(L"BUTTON", text, style, x, y, w, h, hwnd,
+                       reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), nullptr, nullptr);
+}
+
 void layout_win_controls(HWND hwnd) {
   RECT rc;
   GetClientRect(hwnd, &rc);
@@ -841,24 +851,18 @@ void rebuild_release_buttons(HWND hwnd) {
     const bool has_launch = !g_win.snap.apps[i].studio_path.empty();
     HWND db = nullptr;
     if (!g_win.snap.apps[i].daemon_path.empty() && !g_win.snap.apps[i].port_open) {
-      db = CreateWindowW(L"BUTTON", L"Start", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                         w - (has_launch ? 298 : 208), y + 24, 74, 28, hwnd,
-                         reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_DAEMON_BASE + static_cast<int>(i))),
-                         nullptr, nullptr);
+      db = make_win_button(hwnd, L"Start", ID_BTN_DAEMON_BASE + static_cast<int>(i),
+                           w - (has_launch ? 298 : 208), y + 24, 74, 28);
     }
     g_win.btn_daemons.push_back(db);
     HWND lb = nullptr;
     if (has_launch) {
-      lb = CreateWindowW(L"BUTTON", L"Launch", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                         w - 216, y + 24, 82, 28, hwnd,
-                         reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_LAUNCH_BASE + static_cast<int>(i))),
-                         nullptr, nullptr);
+      lb = make_win_button(hwnd, L"Launch", ID_BTN_LAUNCH_BASE + static_cast<int>(i),
+                           w - 216, y + 24, 82, 28);
     }
     g_win.btn_launches.push_back(lb);
-    HWND b = CreateWindowW(L"BUTTON", L"Releases", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                           w - 126, y + 24, 90, 28, hwnd,
-                           reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_BASE + static_cast<int>(i))),
-                           nullptr, nullptr);
+    HWND b = make_win_button(hwnd, L"Releases", ID_BTN_BASE + static_cast<int>(i),
+                             w - 126, y + 24, 90, 28);
     g_win.btn_releases.push_back(b);
     y += 116;
   }
@@ -866,46 +870,26 @@ void rebuild_release_buttons(HWND hwnd) {
     int rx = w - 36;
     if (!g_win.release.html_url.empty()) {
       rx -= 110;
-      g_win.btn_open_release = CreateWindowW(
-          L"BUTTON", L"Open Release", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-          rx, y + 20, 110, 28, hwnd,
-          reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_OPEN_RELEASE)),
-          nullptr, nullptr);
+      g_win.btn_open_release = make_win_button(hwnd, L"Open Release", ID_BTN_OPEN_RELEASE, rx, y + 20, 110, 28);
       rx -= 6;
     }
     if (!g_win.release.checksums_url.empty()) {
       rx -= 98;
-      g_win.btn_open_checksums = CreateWindowW(
-          L"BUTTON", L"SHA256SUMS", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-          rx, y + 20, 98, 28, hwnd,
-          reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_OPEN_CHECKSUMS)),
-          nullptr, nullptr);
+      g_win.btn_open_checksums = make_win_button(hwnd, L"SHA256SUMS", ID_BTN_OPEN_CHECKSUMS, rx, y + 20, 98, 28);
       rx -= 6;
     }
     if (!g_win.release.download_url.empty()) {
       rx -= 86;
-      g_win.btn_open_download = CreateWindowW(
-          L"BUTTON", L"Download", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-          rx, y + 20, 86, 28, hwnd,
-          reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_OPEN_DOWNLOAD)),
-          nullptr, nullptr);
+      g_win.btn_open_download = make_win_button(hwnd, L"Download", ID_BTN_OPEN_DOWNLOAD, rx, y + 20, 86, 28);
       rx -= 6;
     }
     if (g_win.release.assets.size() > 1U) {
       rx -= 86;
-      g_win.btn_next_asset = CreateWindowW(
-          L"BUTTON", L"Next Asset", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-          rx, y + 20, 86, 28, hwnd,
-          reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_NEXT_ASSET)),
-          nullptr, nullptr);
+      g_win.btn_next_asset = make_win_button(hwnd, L"Next Asset", ID_BTN_NEXT_ASSET, rx, y + 20, 86, 28);
     }
     if (!format_release_sha256_block(g_win.release).empty()) {
       int cw = (w > 160) ? 98 : 74;
-      g_win.btn_copy_sha256 = CreateWindowW(
-          L"BUTTON", L"Copy SHA-256", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-          w - 36 - cw - 6, y + 114, cw, 22, hwnd,
-          reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_COPY_SHA256)),
-          nullptr, nullptr);
+      g_win.btn_copy_sha256 = make_win_button(hwnd, L"Copy SHA-256", ID_BTN_COPY_SHA256, w - 36 - cw - 6, y + 114, cw, 22);
     }
   }
 }
@@ -1124,24 +1108,12 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 #ifdef NHUB_HAS_NUI
       g_win.theme.init("nhub");
 #endif
-      g_win.btn_release_json = CreateWindowW(L"BUTTON", L"Release", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                             0, 0, 82, 26, hwnd,
-                                             reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_LOAD_RELEASE_JSON)), nullptr, nullptr);
-      g_win.btn_checksums = CreateWindowW(L"BUTTON", L"Checksums", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                          0, 0, 88, 26, hwnd,
-                                          reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_LOAD_CHECKSUMS)), nullptr, nullptr);
-      g_win.btn_verify = CreateWindowW(L"BUTTON", L"Verify File", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                       0, 0, 82, 26, hwnd,
-                                       reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_VERIFY_FILE)), nullptr, nullptr);
-      g_win.btn_registry = CreateWindowW(L"BUTTON", L"Registry", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                         0, 0, 74, 26, hwnd,
-                                         reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_LOAD_REGISTRY)), nullptr, nullptr);
-      g_win.btn_reload = CreateWindowW(L"BUTTON", L"Reload", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                       0, 0, 72, 26, hwnd,
-                                       reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_RELOAD)), nullptr, nullptr);
-      g_win.btn_theme = CreateWindowW(L"BUTTON", L"Dark", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                      0, 0, 90, 26, hwnd,
-                                      reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_THEME)), nullptr, nullptr);
+      g_win.btn_release_json = make_win_button(hwnd, L"Release", ID_BTN_LOAD_RELEASE_JSON, 0, 0, 82, 26);
+      g_win.btn_checksums = make_win_button(hwnd, L"Checksums", ID_BTN_LOAD_CHECKSUMS, 0, 0, 88, 26);
+      g_win.btn_verify = make_win_button(hwnd, L"Verify File", ID_BTN_VERIFY_FILE, 0, 0, 82, 26);
+      g_win.btn_registry = make_win_button(hwnd, L"Registry", ID_BTN_LOAD_REGISTRY, 0, 0, 74, 26);
+      g_win.btn_reload = make_win_button(hwnd, L"Reload", ID_BTN_RELOAD, 0, 0, 72, 26);
+      g_win.btn_theme = make_win_button(hwnd, L"Dark", ID_BTN_THEME, 0, 0, 90, 26);
       g_win.edt_search = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
                                        0, 0, 168, 24, hwnd,
                                        reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_EDT_SEARCH)), nullptr, nullptr);
@@ -1360,7 +1332,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetWindowTextW(g_win.btn_theme, g_win.dark ? L"Light" : L"Dark");
         g_win.status_text = g_win.dark ? "Switched to Dark theme." : "Switched to Light theme.";
         g_win.status_tone = "neutral";
-        InvalidateRect(hwnd, nullptr, TRUE);
+        RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
         return 0;
       }
       if (id >= ID_BTN_BASE && static_cast<size_t>(id - ID_BTN_BASE) < g_win.snap.apps.size()) {
@@ -1399,6 +1371,29 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       break;
     }
+#ifdef NHUB_HAS_NUI
+    case WM_DRAWITEM: {
+      const DRAWITEMSTRUCT *dis = reinterpret_cast<const DRAWITEMSTRUCT *>(lp);
+      if (!dis || dis->CtlType != ODT_BUTTON) break;
+      wchar_t wtxt[64] = {0};
+      GetWindowTextW(dis->hwndItem, wtxt, static_cast<int>(sizeof(wtxt) / sizeof(wtxt[0])));
+      const StudioButtonRole role = classify_win32_button_role(
+          static_cast<int>(dis->CtlID),
+          ID_BTN_OPEN_RELEASE,
+          ID_BTN_OPEN_DOWNLOAD,
+          ID_BTN_OPEN_CHECKSUMS,
+          ID_BTN_NEXT_ASSET,
+          ID_BTN_COPY_SHA256,
+          ID_BTN_BASE,
+          ID_BTN_LAUNCH_BASE,
+          ID_BTN_DAEMON_BASE);
+      const nui_button_variant_t variant =
+          is_primary_studio_button_role(role) ? NUI_BTN_PRIMARY : NUI_BTN_SECONDARY;
+      nui::win32::draw_button(dis->hDC, dis->rcItem, wtxt, variant, g_win.theme,
+                              (dis->itemState & ODS_DISABLED) != 0U);
+      return TRUE;
+    }
+#endif
     case WM_PAINT: {
       PAINTSTRUCT ps;
       HDC hdc = BeginPaint(hwnd, &ps);
@@ -1701,7 +1696,7 @@ void populate_apps(GtkHubState *st) {
   if (st->snap.apps.empty()) {
     const EmptyStateCopy ac = apps_empty_state_copy();
 #ifdef NHUB_HAS_NUI
-    GtkWidget *reload_empty_btn = nui::gtk3::make_secondary_button("Reload Registry");
+    GtkWidget *reload_empty_btn = nui::gtk3::make_button("Reload Registry", NUI_BTN_SECONDARY);
     g_signal_connect(reload_empty_btn, "clicked", G_CALLBACK(on_reload_registry), st);
     GtkWidget *empty_box = nui::gtk3::make_empty_state(ac.title, ac.description, reload_empty_btn);
 #else
@@ -1740,7 +1735,7 @@ void populate_apps(GtkHubState *st) {
         GTK_BOX(row),
         nui::gtk3::make_badge_tone(port_lbl.c_str(), app.port_open ? NUI_TONE_OK : NUI_TONE_NEUTRAL),
         FALSE, FALSE, 0);
-    GtkWidget *btn = nui::gtk3::make_primary_button("Releases");
+    GtkWidget *btn = nui::gtk3::make_button("Releases", NUI_BTN_PRIMARY);
 #else
     GtkWidget *btn = gtk_button_new_with_label("Releases");
 #endif
@@ -1751,7 +1746,7 @@ void populate_apps(GtkHubState *st) {
 
     if (!app.studio_path.empty()) {
 #ifdef NHUB_HAS_NUI
-      GtkWidget *lbtn = nui::gtk3::make_primary_button("Launch");
+      GtkWidget *lbtn = nui::gtk3::make_button("Launch", NUI_BTN_PRIMARY);
 #else
       GtkWidget *lbtn = gtk_button_new_with_label("Launch");
 #endif
@@ -1762,7 +1757,7 @@ void populate_apps(GtkHubState *st) {
 
     if (!app.daemon_path.empty() && !app.port_open) {
 #ifdef NHUB_HAS_NUI
-      GtkWidget *dbtn = nui::gtk3::make_primary_button("Start");
+      GtkWidget *dbtn = nui::gtk3::make_button("Start", NUI_BTN_PRIMARY);
 #else
       GtkWidget *dbtn = gtk_button_new_with_label("Start");
 #endif
@@ -1788,7 +1783,7 @@ void populate_apps(GtkHubState *st) {
   if (!st->snap.apps.empty() && visible_apps == 0U) {
     const EmptyStateCopy fc = filtered_apps_empty_state_copy(st->app_filter, st->search_query);
 #ifdef NHUB_HAS_NUI
-    GtkWidget *show_all_btn = nui::gtk3::make_secondary_button("Show All Apps");
+    GtkWidget *show_all_btn = nui::gtk3::make_button("Show All Apps", NUI_BTN_SECONDARY);
     g_signal_connect(show_all_btn, "clicked", G_CALLBACK(on_show_all_apps), st);
     GtkWidget *empty_box = nui::gtk3::make_empty_state(fc.title, fc.description, show_all_btn);
 #else
@@ -1870,7 +1865,7 @@ void update_gtk_release_card(GtkHubState *st) {
     const std::string sha_block = format_release_sha256_block(st->release);
     if (!sha_block.empty()) {
 #ifdef NHUB_HAS_NUI
-      GtkWidget *copy_btn = nui::gtk3::make_secondary_button("Copy SHA-256");
+      GtkWidget *copy_btn = nui::gtk3::make_button("Copy SHA-256", NUI_BTN_SECONDARY);
       g_signal_connect(copy_btn, "clicked", G_CALLBACK(on_copy_release_sha256), st);
       gtk_box_pack_start(
           GTK_BOX(st->release_sha_slot),
@@ -2132,12 +2127,12 @@ int main(int argc, char **argv) {
   GtkWidget *right_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 #ifdef NHUB_HAS_NUI
   gtk_box_pack_start(GTK_BOX(right_box), nui::gtk3::make_badge("READY", true), FALSE, FALSE, 0);
-  GtkWidget *rel_btn = nui::gtk3::make_secondary_button("Release JSON");
-  GtkWidget *sums_btn = nui::gtk3::make_secondary_button("Checksums");
-  GtkWidget *verify_btn = nui::gtk3::make_secondary_button("Verify File");
-  GtkWidget *registry_btn = nui::gtk3::make_secondary_button("Registry");
-  GtkWidget *reload_btn = nui::gtk3::make_secondary_button("Reload");
-  st.theme_btn = nui::gtk3::make_secondary_button("Dark");
+  GtkWidget *rel_btn = nui::gtk3::make_button("Release JSON", NUI_BTN_SECONDARY);
+  GtkWidget *sums_btn = nui::gtk3::make_button("Checksums", NUI_BTN_SECONDARY);
+  GtkWidget *verify_btn = nui::gtk3::make_button("Verify File", NUI_BTN_SECONDARY);
+  GtkWidget *registry_btn = nui::gtk3::make_button("Registry", NUI_BTN_SECONDARY);
+  GtkWidget *reload_btn = nui::gtk3::make_button("Reload", NUI_BTN_SECONDARY);
+  st.theme_btn = nui::gtk3::make_button("Dark", NUI_BTN_SECONDARY);
 #else
   GtkWidget *rel_btn = gtk_button_new_with_label("Release JSON");
   GtkWidget *sums_btn = gtk_button_new_with_label("Checksums");
@@ -2257,10 +2252,10 @@ int main(int argc, char **argv) {
     }
     gtk_box_pack_start(GTK_BOX(rrow), st.release_label, TRUE, TRUE, 0);
 #ifdef NHUB_HAS_NUI
-    st.release_next_btn = nui::gtk3::make_secondary_button("Next Asset");
-    st.release_dl_btn = nui::gtk3::make_primary_button("Download");
-    st.release_sums_btn = nui::gtk3::make_secondary_button("SHA256SUMS");
-    st.release_open_btn = nui::gtk3::make_primary_button("Open Release");
+    st.release_next_btn = nui::gtk3::make_button("Next Asset", NUI_BTN_SECONDARY);
+    st.release_dl_btn = nui::gtk3::make_button("Download", NUI_BTN_PRIMARY);
+    st.release_sums_btn = nui::gtk3::make_button("SHA256SUMS", NUI_BTN_SECONDARY);
+    st.release_open_btn = nui::gtk3::make_button("Open Release", NUI_BTN_PRIMARY);
 #else
     st.release_next_btn = gtk_button_new_with_label("Next Asset");
     st.release_dl_btn = gtk_button_new_with_label("Download");
@@ -2286,7 +2281,7 @@ int main(int argc, char **argv) {
     {
       const EmptyStateCopy rc_empty = release_empty_state_copy();
 #ifdef NHUB_HAS_NUI
-      GtkWidget *empty_verify_btn = nui::gtk3::make_secondary_button("Verify File");
+      GtkWidget *empty_verify_btn = nui::gtk3::make_button("Verify File", NUI_BTN_SECONDARY);
       g_signal_connect(empty_verify_btn, "clicked", G_CALLBACK(on_verify_file), &st);
       st.release_empty_card = nui::gtk3::make_empty_state(rc_empty.title, rc_empty.description, empty_verify_btn);
 #else

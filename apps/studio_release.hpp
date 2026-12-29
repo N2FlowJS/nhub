@@ -738,6 +738,48 @@ inline bool validate_registry_manifest_file(
   return true;
 }
 
+enum class StudioButtonRole {
+  HEADER_TOOL = 0,
+  APP_RELEASES = 1,
+  APP_LAUNCH = 2,
+  APP_START_DAEMON = 3,
+  RELEASE_OPEN = 4,
+  RELEASE_DOWNLOAD = 5,
+  RELEASE_CHECKSUMS = 6,
+  RELEASE_NEXT_ASSET = 7,
+  RELEASE_COPY_SHA256 = 8,
+  EMPTY_ACTION = 9
+};
+
+inline bool is_primary_studio_button_role(StudioButtonRole role) {
+  return role == StudioButtonRole::APP_RELEASES ||
+         role == StudioButtonRole::APP_LAUNCH ||
+         role == StudioButtonRole::APP_START_DAEMON ||
+         role == StudioButtonRole::RELEASE_OPEN ||
+         role == StudioButtonRole::RELEASE_DOWNLOAD;
+}
+
+inline StudioButtonRole classify_win32_button_role(
+    int id,
+    int open_release_id,
+    int open_download_id,
+    int open_checksums_id,
+    int next_asset_id,
+    int copy_sha256_id,
+    int app_base,
+    int launch_base,
+    int daemon_base) {
+  if (id == open_release_id) return StudioButtonRole::RELEASE_OPEN;
+  if (id == open_download_id) return StudioButtonRole::RELEASE_DOWNLOAD;
+  if (id == open_checksums_id) return StudioButtonRole::RELEASE_CHECKSUMS;
+  if (id == next_asset_id) return StudioButtonRole::RELEASE_NEXT_ASSET;
+  if (id == copy_sha256_id) return StudioButtonRole::RELEASE_COPY_SHA256;
+  if (id >= app_base && id < app_base + 100) return StudioButtonRole::APP_RELEASES;
+  if (id >= launch_base && id < launch_base + 100) return StudioButtonRole::APP_LAUNCH;
+  if (id >= daemon_base && id < daemon_base + 100) return StudioButtonRole::APP_START_DAEMON;
+  return StudioButtonRole::HEADER_TOOL;
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */
