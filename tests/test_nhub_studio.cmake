@@ -572,3 +572,79 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
     message(FATAL_ERROR "Unexpected verify-file JSON (${OUT_VF} / ${OUT_VF_REL} / ${OUT_VF_OK} / ${OUT_VF_MIS} / ${OUT_VF_DIR})")
   endif()
 endif()
+
+# --auto-asset release asset inference (skipping SHA256SUMS, platform priority, fallback, empty-assets error)
+set(AUTO_DIR "${CMAKE_CURRENT_BINARY_DIR}/nhub_studio_auto_asset_test")
+file(REMOVE_RECURSE "${AUTO_DIR}")
+file(MAKE_DIRECTORY "${AUTO_DIR}")
+set(AUTO_JSON_PLAT "${AUTO_DIR}/release_plat.json")
+set(AUTO_JSON_FALL "${AUTO_DIR}/release_fallback.json")
+set(AUTO_JSON_SUMS_ONLY "${AUTO_DIR}/release_sums_only.json")
+file(WRITE "${AUTO_JSON_PLAT}"
+  "{\"tag_name\":\"v3.1.0\",\"draft\":false,\"prerelease\":false,"
+  "\"html_url\":\"https://github.com/N2FlowJS/nbase/releases/tag/v3.1.0\","
+  "\"assets\":["
+  "{\"name\":\"SHA256SUMS.txt\",\"size\":128,\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v3.1.0/SHA256SUMS.txt\"},"
+  "{\"name\":\"nbase-v3.1.0-windows-x64-setup.exe\",\"size\":4096,\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v3.1.0/nbase-v3.1.0-windows-x64-setup.exe\"},"
+  "{\"name\":\"nbase-v3.1.0-linux-x64.tar.gz\",\"size\":2048,\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v3.1.0/nbase-v3.1.0-linux-x64.tar.gz\"}"
+  "]}\n")
+file(WRITE "${AUTO_JSON_FALL}"
+  "{\"tag_name\":\"v3.1.1\",\"draft\":false,\"prerelease\":false,"
+  "\"html_url\":\"https://github.com/N2FlowJS/nbase/releases/tag/v3.1.1\","
+  "\"assets\":["
+  "{\"name\":\"SHA256SUMS.txt\",\"size\":64,\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v3.1.1/SHA256SUMS.txt\"},"
+  "{\"name\":\"custom-portable-archive.bin\",\"size\":512,\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v3.1.1/custom-portable-archive.bin\"}"
+  "]}\n")
+file(WRITE "${AUTO_JSON_SUMS_ONLY}"
+  "{\"tag_name\":\"v3.1.2\",\"draft\":false,\"prerelease\":false,"
+  "\"html_url\":\"https://github.com/N2FlowJS/nbase/releases/tag/v3.1.2\","
+  "\"assets\":["
+  "{\"name\":\"SHA256SUMS.txt\",\"size\":64,\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v3.1.2/SHA256SUMS.txt\"}"
+  "]}\n")
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --release-json "${AUTO_JSON_PLAT}" --auto-asset --dump-status
+  RESULT_VARIABLE RC_AP
+  OUTPUT_VARIABLE OUT_AP
+  ERROR_VARIABLE ERR_AP
+)
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --release-json "${AUTO_JSON_FALL}" --auto-asset --dump-status
+  RESULT_VARIABLE RC_AF
+  OUTPUT_VARIABLE OUT_AF
+  ERROR_VARIABLE ERR_AF
+)
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --release-json "${AUTO_JSON_SUMS_ONLY}" --auto-asset --dump-status
+  RESULT_VARIABLE RC_AS
+  OUTPUT_VARIABLE OUT_AS
+  ERROR_VARIABLE ERR_AS
+)
+file(REMOVE_RECURSE "${AUTO_DIR}")
+if(NOT RC_AP EQUAL 0 OR NOT RC_AF EQUAL 0 OR NOT RC_AS EQUAL 0)
+  message(FATAL_ERROR "nhub-studio --auto-asset check failed (${RC_AP}/${RC_AF}/${RC_AS}): ${ERR_AP} ${ERR_AF} ${ERR_AS}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON ap_as GET "${OUT_AP}" release asset)
+  string(JSON ap_dl GET "${OUT_AP}" release download_url)
+  string(JSON ap_cs GET "${OUT_AP}" release checksums_url)
+  string(JSON ap_st GET "${OUT_AP}" release status)
+  string(JSON af_as GET "${OUT_AF}" release asset)
+  string(JSON af_st GET "${OUT_AF}" release status)
+  string(JSON as_st GET "${OUT_AS}" release status)
+  string(JSON as_er GET "${OUT_AS}" release error)
+  if(WIN32)
+    set(EXPECT_AP_ASSET "nbase-v3.1.0-windows-x64-setup.exe")
+  else()
+    set(EXPECT_AP_ASSET "nbase-v3.1.0-linux-x64.tar.gz")
+  endif()
+  if(NOT ap_as STREQUAL "${EXPECT_AP_ASSET}" OR
+     NOT ap_dl STREQUAL "https://github.com/N2FlowJS/nbase/releases/download/v3.1.0/${EXPECT_AP_ASSET}" OR
+     NOT ap_cs STREQUAL "https://github.com/N2FlowJS/nbase/releases/download/v3.1.0/SHA256SUMS.txt" OR
+     NOT ap_st STREQUAL "pending" OR
+     NOT af_as STREQUAL "custom-portable-archive.bin" OR
+     NOT af_st STREQUAL "pending" OR
+     NOT as_st STREQUAL "error" OR
+     NOT as_er STREQUAL "no downloadable asset found in release json")
+    message(FATAL_ERROR "Unexpected --auto-asset JSON (${OUT_AP} / ${OUT_AF} / ${OUT_AS})")
+  endif()
+endif()

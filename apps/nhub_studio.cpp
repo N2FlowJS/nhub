@@ -1,6 +1,9 @@
 #include "nhub.h"
 #include "../src/app_probe.h"
 #include "../src/port_probe.h"
+extern "C" {
+#include "../src/json_min.h"
+}
 
 #ifdef _WIN32
 #include <windows.h>
@@ -243,6 +246,7 @@ struct HubCliOptions {
   std::string verify_file_path;
   bool custom_registry = false;
   bool custom_bin_dir = false;
+  bool auto_asset = false;
   bool dump_status = false;
   bool show_help = false;
   bool show_version = false;
@@ -373,13 +377,164 @@ bool load_checksums_into_release_state(const std::string &checksums_path,
   return true;
 }
 
+bool contains_ci(const std::string &haystack, const char *needle) {
+  if (!needle || needle[0] == '\0') return false;
+  std::string low;
+  low.reserve(haystack.size());
+  for (unsigned char ch : haystack) {
+    low.push_back(static_cast<char>(std::tolower(ch)));
+  }
+  return low.find(needle) != std::string::npos;
+}
+
+int score_release_asset_for_host(const char *name) {
+  if (!name || name[0] == '\0' || !nhub_valid_asset_name(name)) return -1;
+  if (std::strcmp(name, "SHA256SUMS") == 0 || std::strcmp(name, "SHA256SUMS.txt") == 0) {
+    return -1;
+  }
+  std::string s(name);
+  if (s.size() > 7U && contains_ci(s.substr(s.size() - 7U), ".sha256")) {
+    return -1;
+  }
+#ifdef _WIN32
+  if (contains_ci(s, ".exe") || contains_ci(s, ".msi")) return 4;
+  if (contains_ci(s, "windows") || contains_ci(s, "win64")) return 3;
+  if (contains_ci(s, ".zip")) return 2;
+  return 1;
+#else
+  if (contains_ci(s, "linux")) return 4;
+  if (contains_ci(s, ".tar.gz") || contains_ci(s, ".tgz") ||
+      contains_ci(s, ".deb") || contains_ci(s, ".rpm")) {
+    return 3;
+  }
+  if (!contains_ci(s, ".exe") && !contains_ci(s, ".msi") &&
+      !contains_ci(s, "windows") && !contains_ci(s, "win64") &&
+      !contains_ci(s, "macos") && !contains_ci(s, "darwin")) {
+    return 2;
+  }
+  return 1;
+#endif
+}
+
+bool infer_release_asset_from_json(const std::string &json_text, std::string *out_asset) {
+  if (!out_asset || json_text.empty()) return false;
+  out_asset->clear();
+  nhub_json_cursor_t cur = {json_text.c_str()};
+  nhub_json_skip_ws(&cur);
+  if (*cur.p != '{') return false;
+  cur.p++;
+  nhub_json_skip_ws(&cur);
+  if (*cur.p == '}') return false;
+
+  std::string best_name;
+  int best_score = -1;
+  for (;;) {
+    char key[64];
+    if (!nhub_json_parse_string(&cur, key, sizeof(key))) return false;
+    nhub_json_skip_ws(&cur);
+    if (*cur.p != ':') return false;
+    cur.p++;
+    if (std::strcmp(key, "assets") == 0) {
+      nhub_json_skip_ws(&cur);
+      if (*cur.p != '[') return false;
+      cur.p++;
+      nhub_json_skip_ws(&cur);
+      if (*cur.p != ']') {
+        for (;;) {
+          nhub_json_skip_ws(&cur);
+          if (*cur.p != '{') return false;
+          cur.p++;
+          nhub_json_skip_ws(&cur);
+          if (*cur.p != '}') {
+            char aname[129] = "";
+            for (;;) {
+              char akey[64];
+              if (!nhub_json_parse_string(&cur, akey, sizeof(akey))) return false;
+              nhub_json_skip_ws(&cur);
+              if (*cur.p != ':') return false;
+              cur.p++;
+              if (std::strcmp(akey, "name") == 0) {
+                if (!nhub_json_parse_string(&cur, aname, sizeof(aname))) return false;
+              } else {
+                if (!nhub_json_skip_value(&cur, 1)) return false;
+              }
+              nhub_json_skip_ws(&cur);
+              if (*cur.p == ',') {
+                cur.p++;
+                continue;
+              }
+              if (*cur.p == '}') {
+                cur.p++;
+                break;
+              }
+              return false;
+            }
+            int sc = score_release_asset_for_host(aname);
+            if (sc > best_score) {
+              best_score = sc;
+              best_name = aname;
+            }
+          } else {
+            cur.p++;
+          }
+          nhub_json_skip_ws(&cur);
+          if (*cur.p == ',') {
+            cur.p++;
+            continue;
+          }
+          if (*cur.p == ']') {
+            cur.p++;
+            break;
+          }
+          return false;
+        }
+      } else {
+        cur.p++;
+      }
+      break;
+    } else {
+      if (!nhub_json_skip_value(&cur, 1)) return false;
+    }
+    nhub_json_skip_ws(&cur);
+    if (*cur.p == ',') {
+      cur.p++;
+      continue;
+    }
+    if (*cur.p == '}') break;
+    return false;
+  }
+  if (best_name.empty()) return false;
+  *out_asset = best_name;
+  return true;
+}
+
 bool load_release_json_into_release_state(const std::string &release_json_path,
                                           const std::string &preferred_asset,
+                                          bool auto_infer_asset,
                                           ReleaseViewState *rv) {
   if (!rv || release_json_path.empty()) return false;
   rv->active = true;
   if (!preferred_asset.empty()) {
     rv->asset = preferred_asset;
+  }
+  std::string json;
+  bool json_loaded = false;
+  if (rv->asset.empty() && auto_infer_asset) {
+    if (!read_text_file_bounded(release_json_path, 4U * 1024U * 1024U, &json)) {
+      rv->parsed = false;
+      rv->status = "error";
+      rv->error = "failed to read release json";
+      return false;
+    }
+    json_loaded = true;
+    std::string inferred;
+    if (!infer_release_asset_from_json(json, &inferred)) {
+      rv->parsed = false;
+      rv->status = "error";
+      rv->error = "no downloadable asset found in release json";
+      return false;
+    }
+    rv->asset = inferred;
   }
   if (rv->asset.empty()) {
     rv->parsed = false;
@@ -387,8 +542,7 @@ bool load_release_json_into_release_state(const std::string &release_json_path,
     rv->error = "missing --asset for --release-json";
     return false;
   }
-  std::string json;
-  if (!read_text_file_bounded(release_json_path, 4U * 1024U * 1024U, &json)) {
+  if (!json_loaded && !read_text_file_bounded(release_json_path, 4U * 1024U * 1024U, &json)) {
     rv->parsed = false;
     rv->status = "error";
     rv->error = "failed to read release json";
@@ -435,7 +589,7 @@ ReleaseViewState load_release_view(const HubCliOptions &opts) {
   rv.status = "pending";
 
   if (!opts.release_json_path.empty()) {
-    if (!load_release_json_into_release_state(opts.release_json_path, rv.asset, &rv)) {
+    if (!load_release_json_into_release_state(opts.release_json_path, rv.asset, opts.auto_asset, &rv)) {
       return rv;
     }
   }
@@ -494,6 +648,8 @@ bool parse_hub_args(int argc, char **argv, HubCliOptions *opts) {
     } else if (std::strcmp(arg, "--version") == 0 || std::strcmp(arg, "-v") == 0) {
       opts->show_version = true;
       return true;
+    } else if (std::strcmp(arg, "--auto-asset") == 0) {
+      opts->auto_asset = true;
     } else if (std::strcmp(arg, "--dump-status") == 0) {
       opts->dump_status = true;
     } else if (std::strcmp(arg, "--bin-dir") == 0) {
@@ -594,7 +750,7 @@ void print_studio_usage(const char *prog) {
   std::printf(
       "nhub-studio v%s\n"
       "Usage: %s [apps.json | --registry <apps.json>] [--bin-dir <dir>] [--dump-status]\n"
-      "          [--release-json <file>] [--asset <name>] [--checksums <SHA256SUMS>] [--verify-file <file>]\n",
+      "          [--release-json <file>] [--asset <name> | --auto-asset] [--checksums <SHA256SUMS>] [--verify-file <file>]\n",
       NHUB_VERSION_STR, prog ? prog : "nhub-studio");
 }
 
@@ -768,6 +924,8 @@ constexpr int ID_BTN_OPEN_RELEASE = 103;
 constexpr int ID_BTN_VERIFY_FILE = 104;
 constexpr int ID_BTN_LOAD_CHECKSUMS = 105;
 constexpr int ID_BTN_LOAD_RELEASE_JSON = 106;
+constexpr int ID_BTN_OPEN_DOWNLOAD = 107;
+constexpr int ID_BTN_OPEN_CHECKSUMS = 108;
 constexpr int ID_BTN_BASE = 200;
 constexpr int ID_BTN_LAUNCH_BASE = 300;
 constexpr int ID_BTN_DAEMON_BASE = 450;
@@ -789,6 +947,8 @@ struct WinState {
   HWND btn_reload = nullptr;
   HWND btn_theme = nullptr;
   HWND btn_open_release = nullptr;
+  HWND btn_open_download = nullptr;
+  HWND btn_open_checksums = nullptr;
   std::vector<HWND> btn_releases;
   std::vector<HWND> btn_launches;
   std::vector<HWND> btn_daemons;
@@ -850,8 +1010,20 @@ void layout_win_controls(HWND hwnd) {
     }
     y += 92;
   }
+  int rx = w - 36;
   if (g_win.btn_open_release) {
-    MoveWindow(g_win.btn_open_release, w - 146, y + 20, 110, 28, TRUE);
+    rx -= 110;
+    MoveWindow(g_win.btn_open_release, rx, y + 20, 110, 28, TRUE);
+    rx -= 6;
+  }
+  if (g_win.btn_open_checksums) {
+    rx -= 98;
+    MoveWindow(g_win.btn_open_checksums, rx, y + 20, 98, 28, TRUE);
+    rx -= 6;
+  }
+  if (g_win.btn_open_download) {
+    rx -= 86;
+    MoveWindow(g_win.btn_open_download, rx, y + 20, 86, 28, TRUE);
   }
 }
 
@@ -871,6 +1043,14 @@ void rebuild_release_buttons(HWND hwnd) {
   if (g_win.btn_open_release) {
     DestroyWindow(g_win.btn_open_release);
     g_win.btn_open_release = nullptr;
+  }
+  if (g_win.btn_open_download) {
+    DestroyWindow(g_win.btn_open_download);
+    g_win.btn_open_download = nullptr;
+  }
+  if (g_win.btn_open_checksums) {
+    DestroyWindow(g_win.btn_open_checksums);
+    g_win.btn_open_checksums = nullptr;
   }
   RECT rc;
   GetClientRect(hwnd, &rc);
@@ -902,12 +1082,34 @@ void rebuild_release_buttons(HWND hwnd) {
     g_win.btn_releases.push_back(b);
     y += 92;
   }
-  if (g_win.release.active && !g_win.release.html_url.empty()) {
-    g_win.btn_open_release = CreateWindowW(
-        L"BUTTON", L"Open Release", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-        w - 146, y + 20, 110, 28, hwnd,
-        reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_OPEN_RELEASE)),
-        nullptr, nullptr);
+  if (g_win.release.active) {
+    int rx = w - 36;
+    if (!g_win.release.html_url.empty()) {
+      rx -= 110;
+      g_win.btn_open_release = CreateWindowW(
+          L"BUTTON", L"Open Release", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+          rx, y + 20, 110, 28, hwnd,
+          reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_OPEN_RELEASE)),
+          nullptr, nullptr);
+      rx -= 6;
+    }
+    if (!g_win.release.checksums_url.empty()) {
+      rx -= 98;
+      g_win.btn_open_checksums = CreateWindowW(
+          L"BUTTON", L"SHA256SUMS", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+          rx, y + 20, 98, 28, hwnd,
+          reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_OPEN_CHECKSUMS)),
+          nullptr, nullptr);
+      rx -= 6;
+    }
+    if (!g_win.release.download_url.empty()) {
+      rx -= 86;
+      g_win.btn_open_download = CreateWindowW(
+          L"BUTTON", L"Download", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+          rx, y + 20, 86, 28, hwnd,
+          reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_OPEN_DOWNLOAD)),
+          nullptr, nullptr);
+    }
   }
 }
 
@@ -998,7 +1200,11 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     SelectObject(hdc, g_win.theme.font_mono);
     SetTextColor(hdc, g_win.release.status == "mismatch" || g_win.release.status == "error" ? RGB(200, 48, 48) : p.text);
     std::string rsum = format_release_summary(g_win.release);
-    int rright = (g_win.btn_open_release != nullptr && w > 220) ? (w - 160) : (w - 36);
+    int rel_pad = 44 +
+                  (g_win.btn_open_release != nullptr ? 116 : 0) +
+                  (g_win.btn_open_checksums != nullptr ? 104 : 0) +
+                  (g_win.btn_open_download != nullptr ? 92 : 0);
+    int rright = (w > rel_pad + 80) ? (w - rel_pad) : (w - 36);
     RECT rrc = {36, y + 36, rright, y + 60};
     DrawTextA(hdc, rsum.c_str(), -1, &rrc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
   }
@@ -1078,7 +1284,12 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                  L"JSON Files\0*.json\0All Files\0*.*\0",
                                  &rel_path)) {
           g_win.opts.release_json_path = rel_path;
-          if (load_release_json_into_release_state(rel_path, g_win.opts.asset_name, &g_win.release)) {
+          std::string pref = g_win.opts.asset_name;
+          if (pref.empty() && !g_win.opts.verify_file_path.empty()) {
+            pref = path_basename(g_win.opts.verify_file_path);
+          }
+          if (pref.empty()) g_win.release.asset.clear();
+          if (load_release_json_into_release_state(rel_path, pref, pref.empty(), &g_win.release)) {
             g_win.status_text = "Loaded release " + g_win.release.tag + " (" + g_win.release.asset +
                                 ", " + std::to_string(g_win.release.asset_size) + " B).";
           } else {
@@ -1143,11 +1354,27 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
-      if (id == ID_BTN_OPEN_RELEASE && !g_win.release.html_url.empty()) {
+      if (id == ID_BTN_OPEN_RELEASE && nhub_valid_github_url(g_win.release.html_url.c_str())) {
 #ifdef NHUB_HAS_NUI
         (void)nui::win32::open_url_safe(g_win.release.html_url.c_str());
 #endif
         g_win.status_text = "Opened release page in browser.";
+        InvalidateRect(hwnd, nullptr, TRUE);
+        return 0;
+      }
+      if (id == ID_BTN_OPEN_DOWNLOAD && nhub_valid_github_url(g_win.release.download_url.c_str())) {
+#ifdef NHUB_HAS_NUI
+        (void)nui::win32::open_url_safe(g_win.release.download_url.c_str());
+#endif
+        g_win.status_text = "Opened asset download URL in browser.";
+        InvalidateRect(hwnd, nullptr, TRUE);
+        return 0;
+      }
+      if (id == ID_BTN_OPEN_CHECKSUMS && nhub_valid_github_url(g_win.release.checksums_url.c_str())) {
+#ifdef NHUB_HAS_NUI
+        (void)nui::win32::open_url_safe(g_win.release.checksums_url.c_str());
+#endif
+        g_win.status_text = "Opened SHA256SUMS URL in browser.";
         InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
@@ -1285,6 +1512,8 @@ struct GtkHubState {
   GtkWidget *kpi_installed = nullptr;
   GtkWidget *release_card = nullptr;
   GtkWidget *release_label = nullptr;
+  GtkWidget *release_dl_btn = nullptr;
+  GtkWidget *release_sums_btn = nullptr;
   GtkWidget *release_open_btn = nullptr;
   GtkWidget *status_label = nullptr;
   HubSnapshot snap;
@@ -1315,9 +1544,23 @@ void on_open_releases(GtkButton *, gpointer data) {
 
 void on_open_release_state(GtkButton *, gpointer data) {
   auto *st = static_cast<GtkHubState *>(data);
-  if (!st || st->release.html_url.empty()) return;
+  if (!st || !nhub_valid_github_url(st->release.html_url.c_str())) return;
   on_open_releases(nullptr, const_cast<char *>(st->release.html_url.c_str()));
   set_gtk_status(st, "Opened release page in browser.");
+}
+
+void on_open_release_download(GtkButton *, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st || !nhub_valid_github_url(st->release.download_url.c_str())) return;
+  on_open_releases(nullptr, const_cast<char *>(st->release.download_url.c_str()));
+  set_gtk_status(st, "Opened asset download URL in browser.");
+}
+
+void on_open_release_checksums(GtkButton *, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st || !nhub_valid_github_url(st->release.checksums_url.c_str())) return;
+  on_open_releases(nullptr, const_cast<char *>(st->release.checksums_url.c_str()));
+  set_gtk_status(st, "Opened SHA256SUMS URL in browser.");
 }
 
 void on_launch_app(GtkButton *btn, gpointer data) {
@@ -1466,6 +1709,12 @@ void update_gtk_release_card(GtkHubState *st) {
     if (st->release.active) {
       gtk_widget_set_no_show_all(st->release_card, FALSE);
       gtk_widget_show_all(st->release_card);
+      if (st->release_dl_btn && st->release.download_url.empty()) {
+        gtk_widget_hide(st->release_dl_btn);
+      }
+      if (st->release_sums_btn && st->release.checksums_url.empty()) {
+        gtk_widget_hide(st->release_sums_btn);
+      }
       if (st->release_open_btn && st->release.html_url.empty()) {
         gtk_widget_hide(st->release_open_btn);
       }
@@ -1493,7 +1742,12 @@ void on_load_release_json(GtkButton *, gpointer data) {
     char *fname = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
     if (fname && fname[0] != '\0') {
       st->opts.release_json_path = fname;
-      bool ok = load_release_json_into_release_state(st->opts.release_json_path, st->opts.asset_name, &st->release);
+      std::string pref = st->opts.asset_name;
+      if (pref.empty() && !st->opts.verify_file_path.empty()) {
+        pref = path_basename(st->opts.verify_file_path);
+      }
+      if (pref.empty()) st->release.asset.clear();
+      bool ok = load_release_json_into_release_state(st->opts.release_json_path, pref, pref.empty(), &st->release);
       update_gtk_release_card(st);
       if (ok) {
         set_gtk_status(st, "Loaded release " + st->release.tag + " (" + st->release.asset +
@@ -1712,12 +1966,20 @@ int main(int argc, char **argv) {
     }
     gtk_box_pack_start(GTK_BOX(rrow), st.release_label, TRUE, TRUE, 0);
 #ifdef NHUB_HAS_NUI
+    st.release_dl_btn = nui::gtk3::make_primary_button("Download");
+    st.release_sums_btn = gtk_button_new_with_label("SHA256SUMS");
     st.release_open_btn = nui::gtk3::make_primary_button("Open Release");
 #else
+    st.release_dl_btn = gtk_button_new_with_label("Download");
+    st.release_sums_btn = gtk_button_new_with_label("SHA256SUMS");
     st.release_open_btn = gtk_button_new_with_label("Open Release");
 #endif
+    g_signal_connect(st.release_dl_btn, "clicked", G_CALLBACK(on_open_release_download), &st);
+    g_signal_connect(st.release_sums_btn, "clicked", G_CALLBACK(on_open_release_checksums), &st);
     g_signal_connect(st.release_open_btn, "clicked", G_CALLBACK(on_open_release_state), &st);
     gtk_box_pack_end(GTK_BOX(rrow), st.release_open_btn, FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(rrow), st.release_sums_btn, FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(rrow), st.release_dl_btn, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(st.release_card), rrow, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(body), st.release_card, FALSE, FALSE, 0);
     if (!st.release.active) {
@@ -1747,6 +2009,12 @@ int main(int argc, char **argv) {
 
   guint timer_id = g_timeout_add(3000, on_refresh_timer, &st);
   gtk_widget_show_all(st.window);
+  if (st.release_dl_btn && st.release.download_url.empty()) {
+    gtk_widget_hide(st.release_dl_btn);
+  }
+  if (st.release_sums_btn && st.release.checksums_url.empty()) {
+    gtk_widget_hide(st.release_sums_btn);
+  }
   if (st.release_open_btn && st.release.html_url.empty()) {
     gtk_widget_hide(st.release_open_btn);
   }
