@@ -38,7 +38,7 @@ static void print_usage(void) {
   printf("                                             Extract release tag & verified asset URLs\n");
   printf("  nhub-cli release-assets <release.json> [--json]\n");
   printf("                                             List all validated assets in a release JSON\n");
-  printf("  nhub-cli inspect-release <app|repo> <release.json> <asset> <SHA256SUMS> <file> [--registry <apps.json>] [--json]\n");
+  printf("  nhub-cli inspect-release <app|repo> <release.json> [<asset>] <SHA256SUMS> <file> [--auto-asset] [--registry <apps.json>] [--json]\n");
   printf("                                             Dry-run release metadata + SHA-256 verification\n");
   printf("  nhub-cli --version                         Print version\n");
 }
@@ -162,7 +162,7 @@ static char *read_small_text_file(const char *path) {
   return buf;
 }
 
-static bool cli_extract_flags(
+static bool cli_extract_flags_ex(
     int argc,
     char **argv,
     int max_pos,
@@ -171,16 +171,20 @@ static bool cli_extract_flags(
     const char **out_reg_path,
     bool *out_json_mode,
     const char **out_latest,
-    const char **out_bin_dir) {
+    const char **out_bin_dir,
+    bool *out_auto_asset) {
   int pc = 0;
   if (out_reg_path) *out_reg_path = NULL;
   if (out_json_mode) *out_json_mode = false;
   if (out_latest) *out_latest = NULL;
   if (out_bin_dir) *out_bin_dir = NULL;
+  if (out_auto_asset) *out_auto_asset = false;
   for (int i = 2; i < argc; i++) {
     const char *a = argv[i];
     if (out_json_mode && strcmp(a, "--json") == 0) {
       *out_json_mode = true;
+    } else if (out_auto_asset && strcmp(a, "--auto-asset") == 0) {
+      *out_auto_asset = true;
     } else if (out_reg_path && strcmp(a, "--registry") == 0) {
       if (i + 1 >= argc || argv[i + 1][0] == '\0') {
         fprintf(stderr, "Missing or empty value for --registry\n");
@@ -211,6 +215,20 @@ static bool cli_extract_flags(
   }
   *out_pargc = pc;
   return true;
+}
+
+static bool cli_extract_flags(
+    int argc,
+    char **argv,
+    int max_pos,
+    int *out_pargc,
+    const char **pargv,
+    const char **out_reg_path,
+    bool *out_json_mode,
+    const char **out_latest,
+    const char **out_bin_dir) {
+  return cli_extract_flags_ex(
+      argc, argv, max_pos, out_pargc, pargv, out_reg_path, out_json_mode, out_latest, out_bin_dir, NULL);
 }
 
 static bool cli_resolve_app(
@@ -849,9 +867,11 @@ int main(int argc, char **argv) {
   if (argc >= 2 && strcmp(argv[1], "inspect-release") == 0) {
     const char *reg_path = NULL;
     bool json_mode = false;
+    bool auto_asset = false;
     int pargc = 0;
     const char *pargv[5];
-    if (!cli_extract_flags(argc, argv, 5, &pargc, pargv, &reg_path, &json_mode, NULL, NULL) || pargc != 5) {
+    if (!cli_extract_flags_ex(argc, argv, 5, &pargc, pargv, &reg_path, &json_mode, NULL, NULL, &auto_asset) ||
+        (auto_asset ? (pargc != 4) : (pargc != 5))) {
       fprintf(stderr, "Invalid inspect-release arguments\n");
       return 1;
     }
@@ -862,9 +882,18 @@ int main(int argc, char **argv) {
     }
     const char *repo = app.repo;
     const char *json_path = pargv[1];
-    const char *asset = pargv[2];
-    const char *sums_path = pargv[3];
-    const char *file_path = pargv[4];
+    const char *asset = NULL;
+    const char *sums_path = NULL;
+    const char *file_path = NULL;
+    if (auto_asset) {
+      sums_path = pargv[2];
+      file_path = pargv[3];
+      asset = path_basename(file_path);
+    } else {
+      asset = pargv[2];
+      sums_path = pargv[3];
+      file_path = pargv[4];
+    }
 
     if (!nhub_valid_repo(repo) || !nhub_valid_asset_name(asset)) {
       fprintf(stderr, "Invalid repo or asset name\n");

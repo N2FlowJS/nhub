@@ -137,6 +137,20 @@ static int test_sha256_vectors_and_files(void) {
       "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 *.\\win-setup.exe\r\n",
       found_hex, parsed_name, sizeof(parsed_name)));
   CHECK(strcmp(parsed_name, "win-setup.exe") == 0);
+  CHECK(nhub_parse_sha256sums_line(
+      "\xEF\xBB\xBF" "248D6A61D20638B8E5C026930C3E6039A33CE45964FF2167F6ECEDD419DB06C1  bom.tar.gz\r\n",
+      found_hex, parsed_name, sizeof(parsed_name)));
+  CHECK(strcmp(parsed_name, "bom.tar.gz") == 0 &&
+        strcmp(found_hex, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1") == 0);
+  CHECK(nhub_parse_sha256sums_line(
+      "SHA256 (./mac-app.dmg) = E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855\n",
+      found_hex, parsed_name, sizeof(parsed_name)));
+  CHECK(strcmp(parsed_name, "mac-app.dmg") == 0 &&
+        strcmp(found_hex, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") == 0);
+  CHECK(!nhub_parse_sha256sums_line(
+      "SHA256 (bad.dmg) = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b8550",
+      found_hex, parsed_name, sizeof(parsed_name)));
+  CHECK(!nhub_parse_sha256sums_line("SHA256 () = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", found_hex, parsed_name, sizeof(parsed_name)));
   CHECK(!nhub_lookup_sha256sums("", "app.zip", found_hex));
   CHECK(!nhub_lookup_sha256sums("# comment only\n   \r\n", "app.zip", found_hex));
   CHECK(!nhub_lookup_sha256sums(sums, "", found_hex));

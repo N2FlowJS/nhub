@@ -219,6 +219,23 @@ static bool is_valid_hex64(const char *s) {
   return s[NHUB_SHA256_HEX_LEN] == '\0';
 }
 
+static bool copy_sha256_hex64(const char *s, char out_hex[65]) {
+  if (!s || !out_hex) {
+    return false;
+  }
+  char buf[65];
+  for (size_t i = 0U; i < NHUB_SHA256_HEX_LEN; i++) {
+    unsigned char ch = (unsigned char)s[i];
+    if (!isxdigit(ch)) {
+      return false;
+    }
+    buf[i] = (char)tolower(ch);
+  }
+  buf[NHUB_SHA256_HEX_LEN] = '\0';
+  memcpy(out_hex, buf, 65U);
+  return true;
+}
+
 bool nhub_parse_sha256sums_line(const char *line, char out_hex[65], char *out_name, size_t name_cap) {
   if (out_hex) {
     out_hex[0] = '\0';
@@ -231,6 +248,11 @@ bool nhub_parse_sha256sums_line(const char *line, char out_hex[65], char *out_na
   }
 
   const char *p = line;
+  if ((unsigned char)p[0] == 0xEFU &&
+      (unsigned char)p[1] == 0xBBU &&
+      (unsigned char)p[2] == 0xBFU) {
+    p += 3;
+  }
   while (*p == ' ' || *p == '\t') {
     p++;
   }
@@ -239,14 +261,39 @@ bool nhub_parse_sha256sums_line(const char *line, char out_hex[65], char *out_na
   }
 
   char hex_buf[65];
-  for (size_t i = 0U; i < NHUB_SHA256_HEX_LEN; i++) {
-    unsigned char ch = (unsigned char)p[i];
-    if (!isxdigit(ch)) {
+  if (strncmp(p, "SHA256 (", 8U) == 0) {
+    const char *name_start = p + 8U;
+    if (name_start[0] == '.' && (name_start[1] == '/' || name_start[1] == '\\')) {
+      name_start += 2;
+    }
+    const char *sep = strstr(name_start, ") = ");
+    if (!sep || sep == name_start) {
       return false;
     }
-    hex_buf[i] = (char)tolower(ch);
+    size_t bname_len = (size_t)(sep - name_start);
+    if (bname_len >= name_cap) {
+      return false;
+    }
+    const char *hex_start = sep + 4U;
+    if (!copy_sha256_hex64(hex_start, hex_buf)) {
+      return false;
+    }
+    const char *tail = hex_start + NHUB_SHA256_HEX_LEN;
+    while (*tail == ' ' || *tail == '\t' || *tail == '\r' || *tail == '\n') {
+      tail++;
+    }
+    if (*tail != '\0') {
+      return false;
+    }
+    memcpy(out_hex, hex_buf, 65U);
+    memcpy(out_name, name_start, bname_len);
+    out_name[bname_len] = '\0';
+    return true;
   }
-  hex_buf[NHUB_SHA256_HEX_LEN] = '\0';
+
+  if (!copy_sha256_hex64(p, hex_buf)) {
+    return false;
+  }
   p += NHUB_SHA256_HEX_LEN;
 
   if (*p != ' ' && *p != '\t') {

@@ -899,6 +899,27 @@ if(NOT rc EQUAL 0 OR NOT out MATCHES "\"repo\":\"N2FlowJS/nhub\"" OR NOT out MAT
   message(FATAL_ERROR "nhub-cli inspect-release --registry failed (${rc}): ${out}")
 endif()
 
+execute_process(COMMAND "${PROG}" inspect-release nhub "${cust_rel}" "${cust_sums}" "${cust_asset}" --auto-asset --registry "${cust_reg}" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"asset\":\"nhub-0\\.2\\.0-linux\\.tar\\.gz\"" OR NOT out MATCHES "\"status\":\"verified\"")
+  file(REMOVE_RECURSE "${cust_dir}")
+  message(FATAL_ERROR "nhub-cli inspect-release --auto-asset failed (${rc}): ${out}")
+endif()
+
+execute_process(COMMAND "${PROG}" inspect-release nhub "${cust_rel}" "nhub-0.2.0-linux.tar.gz" "${cust_sums}" "${cust_asset}" --auto-asset RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+  file(REMOVE_RECURSE "${cust_dir}")
+  message(FATAL_ERROR "nhub-cli inspect-release --auto-asset should reject 5 positional args")
+endif()
+
+file(SHA256 "${cust_asset}" cust_hex)
+string(ASCII 239 187 191 utf8_bom)
+file(WRITE "${cust_sums}" "${utf8_bom}SHA256 (nhub-0.2.0-linux.tar.gz) = ${cust_hex}\r\n")
+execute_process(COMMAND "${PROG}" verify "${cust_asset}" "${cust_sums}" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"status\":\"verified\"")
+  file(REMOVE_RECURSE "${cust_dir}")
+  message(FATAL_ERROR "nhub-cli verify UTF-8 BOM + BSD SHA256SUMS failed (${rc}): ${out}")
+endif()
+
 execute_process(COMMAND "${PROG}" info nhub --registry RESULT_VARIABLE rc)
 if(rc EQUAL 0)
   file(REMOVE_RECURSE "${cust_dir}")
