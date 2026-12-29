@@ -5,6 +5,7 @@
 #include "nhub.h"
 #include "../src/app_probe.h"
 #include "../src/port_probe.h"
+#include "../src/release_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -531,6 +532,41 @@ static int test_app_probe_path_fallback(void) {
   return 0;
 }
 
+static int test_parse_release_assets(void) {
+  const char *valid_json =
+      "{\"tag_name\":\"v2.4.0\",\"draft\":false,\"prerelease\":true,"
+      "\"html_url\":\"https://github.com/N2FlowJS/nbase/releases/tag/v2.4.0\","
+      "\"assets\":["
+      "{\"name\":\"nbase-v2.4.0-linux-x64.tar.gz\",\"size\":1024,\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v2.4.0/nbase-v2.4.0-linux-x64.tar.gz\"},"
+      "{\"name\":\"SHA256SUMS.txt\",\"size\":96,\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v2.4.0/SHA256SUMS.txt\"}"
+      "]}";
+  nhub_release_assets_info_t info;
+  CHECK(nhub_parse_release_assets(valid_json, &info));
+  CHECK(strcmp(info.tag_name, "v2.4.0") == 0);
+  CHECK(!info.draft && info.prerelease);
+  CHECK(info.asset_count == 2U);
+  CHECK(strcmp(info.assets[0].name, "nbase-v2.4.0-linux-x64.tar.gz") == 0);
+  CHECK(info.assets[0].size == 1024ULL);
+  CHECK(strcmp(info.assets[1].name, "SHA256SUMS.txt") == 0);
+  nhub_release_assets_free(&info);
+  CHECK(info.assets == NULL && info.asset_count == 0U);
+
+  const char *empty_assets = "{\"tag_name\":\"v2.4.1\",\"assets\":[]}";
+  CHECK(nhub_parse_release_assets(empty_assets, &info));
+  CHECK(info.asset_count == 0U);
+  nhub_release_assets_free(&info);
+
+  CHECK(!nhub_parse_release_assets(
+      "{\"tag_name\":\"v2.4.0\",\"assets\":[{\"name\":\"../evil.zip\",\"size\":1,\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v2.4.0/evil.zip\"}]}",
+      &info));
+  CHECK(!nhub_parse_release_assets(
+      "{\"tag_name\":\"v2.4.0\",\"assets\":[{\"name\":\"ok.zip\",\"size\":1,\"browser_download_url\":\"https://evil.example.com/ok.zip\"}]}",
+      &info));
+  CHECK(!nhub_parse_release_assets("{\"assets\":[]}", &info));
+  CHECK(!nhub_parse_release_assets(NULL, &info));
+  return 0;
+}
+
 int main(void) {
   if (test_semver_and_registry() != 0) return 1;
   if (test_sha256_vectors_and_files() != 0) return 1;
@@ -540,6 +576,7 @@ int main(void) {
   if (test_release_json_and_api_url() != 0) return 1;
   if (test_project_conf_and_version_info() != 0) return 1;
   if (test_app_probe_path_fallback() != 0) return 1;
+  if (test_parse_release_assets() != 0) return 1;
   CHECK(!nhub_probe_localhost_port(0U));
   CHECK(nhub_probe_is_daemon_bin("nbase", "nbased"));
   CHECK(nhub_probe_is_daemon_bin("nflow", "nflowd.exe"));

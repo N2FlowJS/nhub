@@ -2,7 +2,7 @@
 #include "../src/app_probe.h"
 #include "../src/port_probe.h"
 extern "C" {
-#include "../src/json_min.h"
+#include "../src/release_internal.h"
 }
 
 #ifdef _WIN32
@@ -419,90 +419,19 @@ int score_release_asset_for_host(const char *name) {
 bool infer_release_asset_from_json(const std::string &json_text, std::string *out_asset) {
   if (!out_asset || json_text.empty()) return false;
   out_asset->clear();
-  nhub_json_cursor_t cur = {json_text.c_str()};
-  nhub_json_skip_ws(&cur);
-  if (*cur.p != '{') return false;
-  cur.p++;
-  nhub_json_skip_ws(&cur);
-  if (*cur.p == '}') return false;
+  nhub_release_assets_info_t info;
+  if (!nhub_parse_release_assets(json_text.c_str(), &info)) return false;
 
   std::string best_name;
   int best_score = -1;
-  for (;;) {
-    char key[64];
-    if (!nhub_json_parse_string(&cur, key, sizeof(key))) return false;
-    nhub_json_skip_ws(&cur);
-    if (*cur.p != ':') return false;
-    cur.p++;
-    if (std::strcmp(key, "assets") == 0) {
-      nhub_json_skip_ws(&cur);
-      if (*cur.p != '[') return false;
-      cur.p++;
-      nhub_json_skip_ws(&cur);
-      if (*cur.p != ']') {
-        for (;;) {
-          nhub_json_skip_ws(&cur);
-          if (*cur.p != '{') return false;
-          cur.p++;
-          nhub_json_skip_ws(&cur);
-          if (*cur.p != '}') {
-            char aname[129] = "";
-            for (;;) {
-              char akey[64];
-              if (!nhub_json_parse_string(&cur, akey, sizeof(akey))) return false;
-              nhub_json_skip_ws(&cur);
-              if (*cur.p != ':') return false;
-              cur.p++;
-              if (std::strcmp(akey, "name") == 0) {
-                if (!nhub_json_parse_string(&cur, aname, sizeof(aname))) return false;
-              } else {
-                if (!nhub_json_skip_value(&cur, 1)) return false;
-              }
-              nhub_json_skip_ws(&cur);
-              if (*cur.p == ',') {
-                cur.p++;
-                continue;
-              }
-              if (*cur.p == '}') {
-                cur.p++;
-                break;
-              }
-              return false;
-            }
-            int sc = score_release_asset_for_host(aname);
-            if (sc > best_score) {
-              best_score = sc;
-              best_name = aname;
-            }
-          } else {
-            cur.p++;
-          }
-          nhub_json_skip_ws(&cur);
-          if (*cur.p == ',') {
-            cur.p++;
-            continue;
-          }
-          if (*cur.p == ']') {
-            cur.p++;
-            break;
-          }
-          return false;
-        }
-      } else {
-        cur.p++;
-      }
-      break;
-    } else {
-      if (!nhub_json_skip_value(&cur, 1)) return false;
+  for (size_t i = 0U; i < info.asset_count; i++) {
+    int sc = score_release_asset_for_host(info.assets[i].name);
+    if (sc > best_score) {
+      best_score = sc;
+      best_name = info.assets[i].name;
     }
-    nhub_json_skip_ws(&cur);
-    if (*cur.p == ',') {
-      cur.p++;
-      continue;
-    }
-    if (*cur.p == '}') break;
-    return false;
   }
+  nhub_release_assets_free(&info);
   if (best_name.empty()) return false;
   *out_asset = best_name;
   return true;

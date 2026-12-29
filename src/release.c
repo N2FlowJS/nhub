@@ -1,8 +1,10 @@
 #include "nhub.h"
 #include "json_min.h"
+#include "release_internal.h"
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static bool is_safe_segment_char(unsigned char ch, bool allow_plus) {
@@ -180,10 +182,42 @@ bool nhub_build_api_release_url(
   return true;
 }
 
+static bool append_release_asset(
+    nhub_release_assets_info_t *list,
+    size_t *cap,
+    const char *name,
+    const char *url,
+    uint64_t sz) {
+  if (!list || !cap || list->asset_count >= NHUB_MAX_RELEASE_ASSETS) {
+    return false;
+  }
+  if (list->asset_count == *cap) {
+    size_t next_cap = (*cap == 0U) ? 8U : (*cap * 2U);
+    if (next_cap > NHUB_MAX_RELEASE_ASSETS) {
+      next_cap = NHUB_MAX_RELEASE_ASSETS;
+    }
+    nhub_release_asset_t *next = (nhub_release_asset_t *)realloc(
+        list->assets, next_cap * sizeof(nhub_release_asset_t));
+    if (!next) {
+      return false;
+    }
+    list->assets = next;
+    *cap = next_cap;
+  }
+  nhub_release_asset_t *slot = &list->assets[list->asset_count++];
+  memset(slot, 0, sizeof(*slot));
+  snprintf(slot->name, sizeof(slot->name), "%s", name);
+  snprintf(slot->download_url, sizeof(slot->download_url), "%s", url);
+  slot->size = sz;
+  return true;
+}
+
 static bool parse_release_asset(
     nhub_json_cursor_t *c,
     const char *target_asset,
-    nhub_release_info_t *info) {
+    nhub_release_info_t *info,
+    nhub_release_assets_info_t *list,
+    size_t *list_cap) {
   nhub_json_skip_ws(c);
   if (*c->p != '{') {
     return false;
@@ -242,7 +276,7 @@ static bool parse_release_asset(
     return false;
   }
 
-  if (has_name && has_url) {
+  if (info && target_asset && has_name && has_url) {
     if (strcmp(name, target_asset) == 0) {
       if (!nhub_valid_github_url(url)) {
         return false;
@@ -257,13 +291,22 @@ static bool parse_release_asset(
       snprintf(info->checksums_url, sizeof(info->checksums_url), "%s", url);
     }
   }
+  if (list && (has_name || has_url)) {
+    if (!has_name || !has_url || !nhub_valid_asset_name(name) || !nhub_valid_github_url(url)) {
+      return false;
+    }
+    if (!append_release_asset(list, list_cap, name, url, sz)) {
+      return false;
+    }
+  }
   return true;
 }
 
 static bool parse_release_assets_array(
     nhub_json_cursor_t *c,
     const char *target_asset,
-    nhub_release_info_t *info) {
+    nhub_release_info_t *info,
+    nhub_release_assets_info_t *list) {
   nhub_json_skip_ws(c);
   if (*c->p != '[') {
     return false;
@@ -274,8 +317,9 @@ static bool parse_release_assets_array(
     c->p++;
     return true;
   }
+  size_t cap = 0U;
   for (;;) {
-    if (!parse_release_asset(c, target_asset, info)) {
+    if (!parse_release_asset(c, target_asset, info, list, &cap)) {
       return false;
     }
     nhub_json_skip_ws(c);
@@ -291,14 +335,14 @@ static bool parse_release_assets_array(
   }
 }
 
-bool nhub_parse_release_json(
+static bool parse_release_document(
     const char *json_text,
-    const char *asset_name,
-    nhub_release_info_t *out_info) {
-  if (!json_text || !nhub_valid_asset_name(asset_name) || !out_info) {
+    const char *target_asset,
+    nhub_release_info_t *out_info,
+    nhub_release_assets_info_t *out_list) {
+  if (!json_text || (!out_info && !out_list)) {
     return false;
   }
-  memset(out_info, 0, sizeof(*out_info));
   nhub_json_cursor_t cur = {json_text};
   nhub_json_skip_ws(&cur);
   if (*cur.p != '{') {
@@ -321,25 +365,29 @@ bool nhub_parse_release_json(
     }
     cur.p++;
     if (strcmp(key, "tag_name") == 0) {
-      if (!nhub_json_parse_string(&cur, out_info->tag_name, sizeof(out_info->tag_name)) ||
-          !nhub_valid_tag(out_info->tag_name)) {
+      char *dst = out_info ? out_info->tag_name : out_list->tag_name;
+      size_t cap = out_info ? sizeof(out_info->tag_name) : sizeof(out_list->tag_name);
+      if (!nhub_json_parse_string(&cur, dst, cap) || !nhub_valid_tag(dst)) {
         return false;
       }
     } else if (strcmp(key, "html_url") == 0) {
-      if (!nhub_json_parse_string(&cur, out_info->html_url, sizeof(out_info->html_url)) ||
-          !nhub_valid_github_url(out_info->html_url)) {
+      char *dst = out_info ? out_info->html_url : out_list->html_url;
+      size_t cap = out_info ? sizeof(out_info->html_url) : sizeof(out_list->html_url);
+      if (!nhub_json_parse_string(&cur, dst, cap) || !nhub_valid_github_url(dst)) {
         return false;
       }
     } else if (strcmp(key, "draft") == 0) {
-      if (!nhub_json_parse_bool(&cur, &out_info->draft)) {
+      bool *dst = out_info ? &out_info->draft : &out_list->draft;
+      if (!nhub_json_parse_bool(&cur, dst)) {
         return false;
       }
     } else if (strcmp(key, "prerelease") == 0) {
-      if (!nhub_json_parse_bool(&cur, &out_info->prerelease)) {
+      bool *dst = out_info ? &out_info->prerelease : &out_list->prerelease;
+      if (!nhub_json_parse_bool(&cur, dst)) {
         return false;
       }
     } else if (strcmp(key, "assets") == 0) {
-      if (!parse_release_assets_array(&cur, asset_name, out_info)) {
+      if (!parse_release_assets_array(&cur, target_asset, out_info, out_list)) {
         return false;
       }
     } else {
@@ -363,5 +411,42 @@ bool nhub_parse_release_json(
   if (*cur.p != '\0') {
     return false;
   }
-  return out_info->tag_name[0] != '\0' && out_info->download_url[0] != '\0';
+  if (out_info) {
+    return out_info->tag_name[0] != '\0' && out_info->download_url[0] != '\0';
+  }
+  return out_list->tag_name[0] != '\0';
+}
+
+bool nhub_parse_release_json(
+    const char *json_text,
+    const char *asset_name,
+    nhub_release_info_t *out_info) {
+  if (!json_text || !nhub_valid_asset_name(asset_name) || !out_info) {
+    return false;
+  }
+  memset(out_info, 0, sizeof(*out_info));
+  return parse_release_document(json_text, asset_name, out_info, NULL);
+}
+
+bool nhub_parse_release_assets(
+    const char *json_text,
+    nhub_release_assets_info_t *out_info) {
+  if (!json_text || !out_info) {
+    return false;
+  }
+  memset(out_info, 0, sizeof(*out_info));
+  if (!parse_release_document(json_text, NULL, NULL, out_info)) {
+    nhub_release_assets_free(out_info);
+    return false;
+  }
+  return true;
+}
+
+void nhub_release_assets_free(nhub_release_assets_info_t *info) {
+  if (!info) {
+    return;
+  }
+  free(info->assets);
+  info->assets = NULL;
+  info->asset_count = 0U;
 }

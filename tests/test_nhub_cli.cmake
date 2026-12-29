@@ -1078,4 +1078,52 @@ endif()
 
 file(REMOVE_RECURSE "${cust_dir}")
 
+# release-assets plain, --json, and validation error checks
+set(ra_json "${CMAKE_CURRENT_BINARY_DIR}/nhub_cli_release_assets.json")
+set(ra_bad_json "${CMAKE_CURRENT_BINARY_DIR}/nhub_cli_release_assets_bad.json")
+file(WRITE "${ra_json}"
+  "{\"tag_name\":\"v4.0.0\",\"draft\":false,\"prerelease\":false,"
+  "\"html_url\":\"https://github.com/N2FlowJS/nhub/releases/tag/v4.0.0\","
+  "\"assets\":["
+  "{\"name\":\"nhub-4.0.0-linux-x64.tar.gz\",\"size\":4096,\"browser_download_url\":\"https://github.com/N2FlowJS/nhub/releases/download/v4.0.0/nhub-4.0.0-linux-x64.tar.gz\"},"
+  "{\"name\":\"SHA256SUMS.txt\",\"size\":120,\"browser_download_url\":\"https://github.com/N2FlowJS/nhub/releases/download/v4.0.0/SHA256SUMS.txt\"}"
+  "]}\n")
+file(WRITE "${ra_bad_json}"
+  "{\"tag_name\":\"v4.0.0\",\"assets\":[{\"name\":\"bad.tar.gz\",\"size\":10,\"browser_download_url\":\"https://evil.example.com/bad.tar.gz\"}]}\n")
+
+execute_process(COMMAND "${PROG}" release-assets "${ra_json}" RESULT_VARIABLE rc_ra OUTPUT_VARIABLE out_ra ERROR_VARIABLE err_ra)
+if(NOT rc_ra EQUAL 0 OR NOT out_ra MATCHES "tag=v4\\.0\\.0" OR NOT out_ra MATCHES "assets=2" OR NOT out_ra MATCHES "nhub-4\\.0\\.0-linux-x64\\.tar\\.gz")
+  file(REMOVE "${ra_json}" "${ra_bad_json}")
+  message(FATAL_ERROR "nhub-cli release-assets plain failed (${rc_ra}): ${out_ra} ${err_ra}")
+endif()
+
+execute_process(COMMAND "${PROG}" release-assets "${ra_json}" --json RESULT_VARIABLE rc_raj OUTPUT_VARIABLE out_raj ERROR_VARIABLE err_raj)
+if(NOT rc_raj EQUAL 0)
+  file(REMOVE "${ra_json}" "${ra_bad_json}")
+  message(FATAL_ERROR "nhub-cli release-assets --json failed (${rc_raj}): ${err_raj}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON ra_tag GET "${out_raj}" tag)
+  string(JSON ra_cnt GET "${out_raj}" asset_count)
+  string(JSON ra_n0 GET "${out_raj}" assets 0 name)
+  string(JSON ra_s0 GET "${out_raj}" assets 0 size)
+  string(JSON ra_u0 GET "${out_raj}" assets 0 download_url)
+  if(NOT ra_tag STREQUAL "v4.0.0" OR NOT ra_cnt EQUAL 2 OR NOT ra_n0 STREQUAL "nhub-4.0.0-linux-x64.tar.gz" OR NOT ra_s0 EQUAL 4096 OR NOT ra_u0 STREQUAL "https://github.com/N2FlowJS/nhub/releases/download/v4.0.0/nhub-4.0.0-linux-x64.tar.gz")
+    file(REMOVE "${ra_json}" "${ra_bad_json}")
+    message(FATAL_ERROR "Unexpected release-assets --json: ${out_raj}")
+  endif()
+endif()
+
+execute_process(COMMAND "${PROG}" release-assets "${ra_bad_json}" RESULT_VARIABLE rc_rabad)
+if(rc_rabad EQUAL 0)
+  file(REMOVE "${ra_json}" "${ra_bad_json}")
+  message(FATAL_ERROR "Expected unsafe asset URL rejection in release-assets")
+endif()
+execute_process(COMMAND "${PROG}" release-assets "${ra_json}" --bad-flag RESULT_VARIABLE rc_rabf)
+if(rc_rabf EQUAL 0)
+  file(REMOVE "${ra_json}" "${ra_bad_json}")
+  message(FATAL_ERROR "Expected unknown trailing flag rejection in release-assets")
+endif()
+file(REMOVE "${ra_json}" "${ra_bad_json}")
+
 file(REMOVE "${sample_file}" "${sums_file}")

@@ -5,6 +5,7 @@
 #include "nhub.h"
 #include "../src/app_probe.h"
 #include "../src/port_probe.h"
+#include "../src/release_internal.h"
 #include "../src/semver_internal.h"
 
 #include <ctype.h>
@@ -35,6 +36,8 @@ static void print_usage(void) {
   printf("                                             Build GitHub Releases API URL\n");
   printf("  nhub-cli parse-release <release.json> <asset> [--json]\n");
   printf("                                             Extract release tag & verified asset URLs\n");
+  printf("  nhub-cli release-assets <release.json> [--json]\n");
+  printf("                                             List all validated assets in a release JSON\n");
   printf("  nhub-cli inspect-release <app|repo> <release.json> <asset> <SHA256SUMS> <file> [--registry <apps.json>] [--json]\n");
   printf("                                             Dry-run release metadata + SHA-256 verification\n");
   printf("  nhub-cli --version                         Print version\n");
@@ -507,6 +510,59 @@ int main(int argc, char **argv) {
              info.checksums_url,
              (unsigned long long)info.asset_size);
     }
+    return 0;
+  }
+  if (argc >= 2 && strcmp(argv[1], "release-assets") == 0) {
+    bool json_mode = false;
+    int pargc = 0;
+    const char *pargv[1];
+    if (!cli_extract_flags(argc, argv, 1, &pargc, pargv, NULL, &json_mode, NULL, NULL) || pargc != 1) {
+      fprintf(stderr, "Usage: nhub-cli release-assets <release.json> [--json]\n");
+      return 1;
+    }
+    char *json_text = read_small_text_file(pargv[0]);
+    if (!json_text) {
+      fprintf(stderr, "Failed to read release JSON: %s\n", pargv[0]);
+      return 1;
+    }
+    nhub_release_assets_info_t info;
+    bool ok = nhub_parse_release_assets(json_text, &info);
+    free(json_text);
+    if (!ok) {
+      fprintf(stderr, "Invalid release JSON or unsafe asset metadata\n");
+      return 1;
+    }
+    if (json_mode) {
+      fputs("{\"tag\":", stdout);
+      json_escape_print(info.tag_name);
+      printf(",\"draft\":%s,\"prerelease\":%s,\"html_url\":",
+             info.draft ? "true" : "false",
+             info.prerelease ? "true" : "false");
+      json_escape_print(info.html_url);
+      printf(",\"asset_count\":%llu,\"assets\":[", (unsigned long long)info.asset_count);
+      for (size_t i = 0U; i < info.asset_count; i++) {
+        const nhub_release_asset_t *a = &info.assets[i];
+        fputs(i == 0U ? "{\"name\":" : ",{\"name\":", stdout);
+        json_escape_print(a->name);
+        printf(",\"size\":%llu,\"download_url\":", (unsigned long long)a->size);
+        json_escape_print(a->download_url);
+        putchar('}');
+      }
+      fputs("]}\n", stdout);
+    } else {
+      printf("tag=%s\ndraft=%s\nprerelease=%s\nhtml_url=%s\nassets=%llu\n",
+             info.tag_name,
+             info.draft ? "true" : "false",
+             info.prerelease ? "true" : "false",
+             info.html_url,
+             (unsigned long long)info.asset_count);
+      for (size_t i = 0U; i < info.asset_count; i++) {
+        const nhub_release_asset_t *a = &info.assets[i];
+        printf("%s\tsize=%llu\turl=%s\n",
+               a->name, (unsigned long long)a->size, a->download_url);
+      }
+    }
+    nhub_release_assets_free(&info);
     return 0;
   }
   if (argc >= 2 && strcmp(argv[1], "release-urls") == 0) {
