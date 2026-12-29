@@ -1023,35 +1023,37 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
                              g_win.snap.apps[i].description, g_win.snap.apps[i].port, g_win.search_query)) {
         continue;
       }
+      const auto &app = g_win.snap.apps[i];
       RECT card = {20, y, w - 20, y + 102};
       nui::win32::draw_card(hdc, card, p);
-      const bool has_launch = !g_win.snap.apps[i].studio_path.empty();
-      const bool has_start = (!g_win.snap.apps[i].daemon_path.empty() && !g_win.snap.apps[i].port_open);
+      const bool has_launch = !app.studio_path.empty();
+      const bool has_start = (!app.daemon_path.empty() && !app.port_open);
       int right_pad = 140 + (has_launch ? 90 : 0) + (has_start ? 82 : 0);
-      int dright = (w > right_pad + 50) ? (w - right_pad) : (w - 36);
-      SelectObject(hdc, g_win.theme.font_bold);
-      SetTextColor(hdc, p.accent_text);
-      std::string line1 = g_win.snap.apps[i].id + "  (" + g_win.snap.apps[i].repo + ")  :" +
-                          std::to_string(g_win.snap.apps[i].port) +
-                          (g_win.snap.apps[i].port_open ? " [ONLINE]" : " [offline]") +
-                          "  [installed " +
-                          std::to_string(g_win.snap.apps[i].installed_bins) + "/" +
-                          std::to_string(g_win.snap.apps[i].target_bins) + "]";
-      RECT l1rc = {36, y + 10, dright, y + 32};
-      DrawTextA(hdc, line1.c_str(), -1, &l1rc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-      SelectObject(hdc, g_win.theme.font_ui);
-      SetTextColor(hdc, p.text);
-      std::string detail = format_app_detail(g_win.snap.apps[i]);
-      RECT drc = {36, y + 34, dright, y + 58};
-      DrawTextA(hdc, detail.c_str(), -1, &drc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+      int dright = (w > right_pad + 96) ? (w - right_pad) : (w - 36);
+      const AppListItemCopy item = format_app_list_item(
+          app.id, app.repo, app.port, app.port_open, app.installed_bins, app.target_bins,
+          format_app_detail(app));
+      RECT item_rc = {32, y + 8, (dright > 64) ? (dright - 4) : (w - 32), y + 60};
+      std::wstring w_title = utf8_to_wide(item.title);
+      std::wstring w_sub = utf8_to_wide(item.subtitle);
+      std::wstring w_badge = utf8_to_wide(item.badge);
+      nui::win32::draw_list_item(
+          hdc,
+          item_rc,
+          w_title.c_str(),
+          w_sub.empty() ? nullptr : w_sub.c_str(),
+          w_badge.empty() ? nullptr : w_badge.c_str(),
+          nui_tone_from_name(item.tone),
+          g_win.theme,
+          item.selected);
       wchar_t w_plbl[64] = {0};
       std::swprintf(w_plbl, sizeof(w_plbl) / sizeof(w_plbl[0]), L"Installed Bins (%llu/%llu)",
-                    static_cast<unsigned long long>(g_win.snap.apps[i].installed_bins),
-                    static_cast<unsigned long long>(g_win.snap.apps[i].target_bins));
+                    static_cast<unsigned long long>(app.installed_bins),
+                    static_cast<unsigned long long>(app.target_bins));
       RECT aprog = {36, y + 66, w - 36, y + 94};
       nui::win32::draw_progress_bar(
           hdc, aprog, w_plbl,
-          compute_install_percent(g_win.snap.apps[i].installed_bins, g_win.snap.apps[i].target_bins),
+          compute_install_percent(app.installed_bins, app.target_bins),
           g_win.theme);
       y += 116;
     }
@@ -1838,20 +1840,24 @@ void populate_apps(GtkHubState *st) {
 #endif
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
     std::string detail = format_app_detail(app);
-    GtkWidget *desc = gtk_label_new(detail.c_str());
+    const AppListItemCopy item = format_app_list_item(
+        app.id, app.repo, app.port, app.port_open, app.installed_bins, app.target_bins, detail);
+#ifdef NHUB_HAS_NUI
+    GtkWidget *summary = nui::gtk3::make_list_item(
+        item.title.c_str(),
+        item.subtitle.c_str(),
+        item.badge.c_str(),
+        nui_tone_from_name(item.tone),
+        item.selected);
+    gtk_widget_set_tooltip_text(summary, detail.c_str());
+    gtk_box_pack_start(GTK_BOX(row), summary, TRUE, TRUE, 0);
+    GtkWidget *btn = nui::gtk3::make_button("Releases", NUI_BTN_PRIMARY);
+#else
+    GtkWidget *desc = gtk_label_new(item.subtitle.c_str());
     gtk_label_set_line_wrap(GTK_LABEL(desc), TRUE);
     gtk_widget_set_halign(desc, GTK_ALIGN_START);
     gtk_widget_set_tooltip_text(desc, detail.c_str());
     gtk_box_pack_start(GTK_BOX(row), desc, TRUE, TRUE, 0);
-
-#ifdef NHUB_HAS_NUI
-    std::string port_lbl = ":" + std::to_string(app.port) + (app.port_open ? " ONLINE" : " OFFLINE");
-    gtk_box_pack_start(
-        GTK_BOX(row),
-        nui::gtk3::make_badge_tone(port_lbl.c_str(), app.port_open ? NUI_TONE_OK : NUI_TONE_NEUTRAL),
-        FALSE, FALSE, 0);
-    GtkWidget *btn = nui::gtk3::make_button("Releases", NUI_BTN_PRIMARY);
-#else
     GtkWidget *btn = gtk_button_new_with_label("Releases");
 #endif
     g_signal_connect_data(btn, "clicked", G_CALLBACK(on_open_releases),

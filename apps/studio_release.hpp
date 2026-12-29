@@ -929,6 +929,42 @@ inline HubSectionCopy hub_section_copy() {
       "Release & Checksum Verification"};
 }
 
+struct AppListItemCopy {
+  std::string title;
+  std::string subtitle;
+  std::string badge;
+  const char *tone = "neutral";
+  bool selected = false;
+};
+
+inline AppListItemCopy format_app_list_item(
+    const std::string &id,
+    const std::string &repo,
+    uint16_t port,
+    bool port_open,
+    size_t installed_bins,
+    size_t target_bins,
+    const std::string &detail) {
+  AppListItemCopy item;
+  const std::string safe_id = id.empty() ? std::string("app") : id;
+  item.title = safe_id;
+  if (!repo.empty()) {
+    item.title += "  (" + repo + ")";
+  }
+  if (target_bins > 0U) {
+    item.title += "  [" + std::to_string(installed_bins) + "/" + std::to_string(target_bins) + "]";
+  }
+  item.subtitle = !detail.empty() ? detail : std::string("Registered N2FlowJS service");
+  if (port > 0U) {
+    item.badge = ":" + std::to_string(port) + (port_open ? " ONLINE" : " OFFLINE");
+  } else {
+    item.badge = port_open ? "ONLINE" : "OFFLINE";
+  }
+  item.tone = port_open ? "ok" : "neutral";
+  item.selected = port_open;
+  return item;
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */

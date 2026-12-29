@@ -448,6 +448,24 @@ int main() {
     CHECK(mkv.asset_size == "11 B" && mkv.disk_size == "11 B");
   }
 
+  /* Shared App Card list-item formatting */
+  {
+    const AppListItemCopy running = format_app_list_item(
+        "nbase", "N2FlowJS/nbase", 1307U, true, 3U, 4U, "Vector & table engine");
+    CHECK(running.title == "nbase  (N2FlowJS/nbase)  [3/4]");
+    CHECK(running.subtitle == "Vector & table engine");
+    CHECK(running.badge == ":1307 ONLINE");
+    CHECK(std::strcmp(running.tone, "ok") == 0);
+    CHECK(running.selected);
+
+    const AppListItemCopy fallback = format_app_list_item("", "", 0U, false, 0U, 0U, "");
+    CHECK(fallback.title == "app");
+    CHECK(fallback.subtitle == "Registered N2FlowJS service");
+    CHECK(fallback.badge == "OFFLINE");
+    CHECK(std::strcmp(fallback.tone, "neutral") == 0);
+    CHECK(!fallback.selected);
+  }
+
   std::remove(valid_reg.c_str());
   std::remove(bad_reg.c_str());
   std::remove(rel_path.c_str());
