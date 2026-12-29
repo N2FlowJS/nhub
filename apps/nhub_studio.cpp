@@ -651,6 +651,8 @@ constexpr int ID_BTN_COPY_SHA256 = 110;
 constexpr int ID_CMB_APP_FILTER = 111;
 constexpr int ID_EDT_SEARCH = 112;
 constexpr int ID_BTN_LOAD_REGISTRY = 113;
+constexpr int ID_BTN_ASSET_PREV = 114;
+constexpr int ID_BTN_ASSET_NEXT = 115;
 constexpr int ID_BTN_BASE = 200;
 constexpr int ID_BTN_LAUNCH_BASE = 300;
 constexpr int ID_BTN_DAEMON_BASE = 450;
@@ -682,6 +684,12 @@ struct WinState {
   HWND btn_open_checksums = nullptr;
   HWND btn_next_asset = nullptr;
   HWND btn_copy_sha256 = nullptr;
+  HWND btn_asset_prev = nullptr;
+  HWND btn_asset_next = nullptr;
+  size_t asset_page = 0U;
+  bool asset_can_prev = false;
+  bool asset_can_next = false;
+  static constexpr size_t kWinAssetPageSize = 3U;
   std::vector<HWND> btn_releases;
   std::vector<HWND> btn_launches;
   std::vector<HWND> btn_daemons;
@@ -802,6 +810,23 @@ void layout_win_controls(HWND hwnd) {
     int cw = (w > 160) ? 98 : 74;
     MoveWindow(g_win.btn_copy_sha256, w - 36 - cw - 6, sha_top + 2, cw, 22, TRUE);
   }
+  if (g_win.btn_asset_prev || g_win.btn_asset_next) {
+    const ReleaseAlertCopy ralert = format_release_alert(g_win.release);
+    const std::string sha_block = format_release_sha256_block(g_win.release);
+    const ReleaseAssetPage apg = paginate_release_assets(
+        g_win.release, g_win.asset_page, WinState::kWinAssetPageSize);
+    int tbl_y = y + 112 + (ralert.visible ? 60 : 0) + (!sha_block.empty() ? 72 : 0);
+    int pg_y = tbl_y + 22 + static_cast<int>(apg.rows.size()) * 22 + 4;
+    int bw = 64;
+    if (g_win.btn_asset_next) {
+      MoveWindow(g_win.btn_asset_next, w - 36 - bw, pg_y, bw, 24, TRUE);
+      EnableWindow(g_win.btn_asset_next, g_win.asset_can_next ? TRUE : FALSE);
+    }
+    if (g_win.btn_asset_prev) {
+      MoveWindow(g_win.btn_asset_prev, w - 36 - bw * 2 - 6, pg_y, bw, 24, TRUE);
+      EnableWindow(g_win.btn_asset_prev, g_win.asset_can_prev ? TRUE : FALSE);
+    }
+  }
 }
 
 void rebuild_release_buttons(HWND hwnd) {
@@ -836,6 +861,14 @@ void rebuild_release_buttons(HWND hwnd) {
   if (g_win.btn_copy_sha256) {
     DestroyWindow(g_win.btn_copy_sha256);
     g_win.btn_copy_sha256 = nullptr;
+  }
+  if (g_win.btn_asset_prev) {
+    DestroyWindow(g_win.btn_asset_prev);
+    g_win.btn_asset_prev = nullptr;
+  }
+  if (g_win.btn_asset_next) {
+    DestroyWindow(g_win.btn_asset_next);
+    g_win.btn_asset_next = nullptr;
   }
   RECT rc;
   GetClientRect(hwnd, &rc);
@@ -895,6 +928,21 @@ void rebuild_release_buttons(HWND hwnd) {
       int cw = (w > 160) ? 98 : 74;
       g_win.btn_copy_sha256 = make_win_button(hwnd, L"Copy SHA-256", ID_BTN_COPY_SHA256, w - 36 - cw - 6, y + 114, cw, 22);
     }
+    const ReleaseAssetPage apg = paginate_release_assets(
+        g_win.release, g_win.asset_page, WinState::kWinAssetPageSize);
+    g_win.asset_page = apg.page;
+    g_win.asset_can_prev = apg.can_prev;
+    g_win.asset_can_next = apg.can_next;
+    if (!apg.rows.empty()) {
+      g_win.btn_asset_prev = make_win_button(hwnd, L"< Prev", ID_BTN_ASSET_PREV, 0, 0, 64, 24);
+      g_win.btn_asset_next = make_win_button(hwnd, L"Next >", ID_BTN_ASSET_NEXT, 0, 0, 64, 24);
+      if (g_win.btn_asset_prev) EnableWindow(g_win.btn_asset_prev, g_win.asset_can_prev ? TRUE : FALSE);
+      if (g_win.btn_asset_next) EnableWindow(g_win.btn_asset_next, g_win.asset_can_next ? TRUE : FALSE);
+    }
+  } else {
+    g_win.asset_page = 0U;
+    g_win.asset_can_prev = false;
+    g_win.asset_can_next = false;
   }
 }
 
@@ -1018,7 +1066,9 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
   if (g_win.release.active) {
     const std::string sha_block = format_release_sha256_block(g_win.release);
     const ReleaseAlertCopy ralert = format_release_alert(g_win.release);
-    const std::vector<ReleaseAssetTableRow> asset_rows = build_release_asset_table_rows(g_win.release, 3U);
+    const ReleaseAssetPage apg = paginate_release_assets(
+        g_win.release, g_win.asset_page, WinState::kWinAssetPageSize);
+    const std::vector<ReleaseAssetTableRow> &asset_rows = apg.rows;
     int rel_next_y = y + 112;
     if (ralert.visible) {
       rel_next_y += 60;
@@ -1026,7 +1076,7 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     if (!sha_block.empty()) {
       rel_next_y += 72;
     }
-    const int rcard_h = (rel_next_y - y) + (asset_rows.empty() ? 8 : (32 + static_cast<int>(asset_rows.size()) * 22));
+    const int rcard_h = (rel_next_y - y) + (asset_rows.empty() ? 8 : (62 + static_cast<int>(asset_rows.size()) * 22));
     RECT rcard = {20, y, w - 20, y + rcard_h};
     nui::win32::draw_card(hdc, rcard, p);
     SelectObject(hdc, g_win.theme.font_bold);
@@ -1097,6 +1147,11 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
         RECT r_rc = {36, row_y, w - 36, row_y + 22};
         nui::win32::draw_table_row(hdc, r_rc, cells, 3U, g_win.theme, false, ar.selected);
         row_y += 22;
+      }
+      if (w > 220) {
+        RECT pg_rc = {36, row_y + 4, w - 176, row_y + 28};
+        std::wstring w_pg = utf8_to_wide(apg.info);
+        nui::win32::draw_pagination(hdc, pg_rc, w_pg.c_str(), g_win.theme);
       }
     }
   } else {
@@ -1223,6 +1278,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (g_win.release.asset != prev_asset && !g_win.opts.checksums_path.empty()) {
               (void)load_checksums_into_release_state(g_win.opts.checksums_path, "", &g_win.release);
             }
+            g_win.asset_page = find_selected_release_asset_page(g_win.release, WinState::kWinAssetPageSize);
             g_win.status_text = "Loaded release " + g_win.release.tag + " (" + g_win.release.asset +
                                 ", " + std::to_string(g_win.release.asset_size) + " B).";
             g_win.status_tone = release_status_tone(g_win.release.status);
@@ -1303,6 +1359,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (id == ID_BTN_RELOAD) {
         g_win.snap = load_hub_snapshot(g_win.opts.registry_path.c_str(), g_win.opts.bin_dir.c_str(), !g_win.opts.custom_bin_dir);
         g_win.release = load_release_view(g_win.opts);
+        g_win.asset_page = find_selected_release_asset_page(g_win.release, WinState::kWinAssetPageSize);
         g_win.status_text = "Reloaded registry and probed localhost service ports.";
         g_win.status_tone = "neutral";
         rebuild_release_buttons(hwnd);
@@ -1338,11 +1395,27 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
       }
       if (id == ID_BTN_NEXT_ASSET && cycle_next_release_asset(&g_win.release, g_win.opts.checksums_path)) {
+        g_win.asset_page = find_selected_release_asset_page(g_win.release, WinState::kWinAssetPageSize);
         g_win.status_text = "Selected asset " + g_win.release.asset + " (" +
                             std::to_string(g_win.release.asset_size) + " B).";
         g_win.status_tone = release_status_tone(g_win.release.status);
         rebuild_release_buttons(hwnd);
         layout_win_controls(hwnd);
+        InvalidateRect(hwnd, nullptr, TRUE);
+        return 0;
+      }
+      if (id == ID_BTN_ASSET_PREV || id == ID_BTN_ASSET_NEXT) {
+        if (id == ID_BTN_ASSET_PREV && g_win.asset_page > 0U) {
+          g_win.asset_page--;
+        } else if (id == ID_BTN_ASSET_NEXT && g_win.asset_can_next) {
+          g_win.asset_page++;
+        }
+        rebuild_release_buttons(hwnd);
+        layout_win_controls(hwnd);
+        const ReleaseAssetPage apg = paginate_release_assets(
+            g_win.release, g_win.asset_page, WinState::kWinAssetPageSize);
+        g_win.status_text = "Release assets: " + apg.info;
+        g_win.status_tone = "neutral";
         InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
@@ -1491,7 +1564,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
       L"NHubStudioWindow",
       L"nhub \x2014 N2FlowJS Hub v" NHUB_VERSION_STR,
       WS_OVERLAPPEDWINDOW,
-      CW_USEDEFAULT, CW_USEDEFAULT, 960, 840,
+      CW_USEDEFAULT, CW_USEDEFAULT, 960, 872,
       nullptr, nullptr, hInst, nullptr);
   if (!hwnd) return 1;
   ShowWindow(hwnd, nShow);
@@ -1533,6 +1606,7 @@ struct GtkHubState {
   GtkWidget *release_alert_slot = nullptr;
   GtkWidget *release_sha_slot = nullptr;
   GtkWidget *release_assets_slot = nullptr;
+  GtkWidget *release_assets_pg_slot = nullptr;
   GtkWidget *release_next_btn = nullptr;
   GtkWidget *release_dl_btn = nullptr;
   GtkWidget *release_sums_btn = nullptr;
@@ -1540,8 +1614,13 @@ struct GtkHubState {
   GtkWidget *status_toast_slot = nullptr;
   HubSnapshot snap;
   ReleaseViewState release;
+  size_t release_asset_page = 0U;
+  static constexpr size_t kGtkAssetPageSize = 4U;
   guint quick_timer_id = 0U;
 };
+
+void on_release_assets_prev(GtkButton *, gpointer data);
+void on_release_assets_next(GtkButton *, gpointer data);
 
 void clear_gtk_container(GtkWidget *box) {
   if (!box) return;
@@ -1921,8 +2000,11 @@ void update_gtk_release_card(GtkHubState *st) {
   }
   if (st->release_assets_slot) {
     clear_gtk_container(st->release_assets_slot);
-    int sel_row = -1;
-    const std::vector<ReleaseAssetTableRow> asset_rows = build_release_asset_table_rows(st->release, 4U, &sel_row);
+    if (st->release_assets_pg_slot) clear_gtk_container(st->release_assets_pg_slot);
+    const ReleaseAssetPage apg = paginate_release_assets(
+        st->release, st->release_asset_page, GtkHubState::kGtkAssetPageSize);
+    st->release_asset_page = apg.page;
+    const std::vector<ReleaseAssetTableRow> &asset_rows = apg.rows;
     if (!asset_rows.empty()) {
 #ifdef NHUB_HAS_NUI
       const char *headers[3] = {"RELEASE ASSET", "SIZE", "STATE"};
@@ -1936,7 +2018,7 @@ void update_gtk_release_card(GtkHubState *st) {
       }
       gtk_box_pack_start(
           GTK_BOX(st->release_assets_slot),
-          nui::gtk3::make_table(headers, 3U, row_ptrs.data(), row_ptrs.size(), sel_row),
+          nui::gtk3::make_table(headers, 3U, row_ptrs.data(), row_ptrs.size(), apg.selected_row),
           TRUE, TRUE, 0);
 #else
       GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
@@ -1949,6 +2031,29 @@ void update_gtk_release_card(GtkHubState *st) {
       gtk_box_pack_start(GTK_BOX(st->release_assets_slot), box, TRUE, TRUE, 0);
 #endif
       gtk_widget_show_all(st->release_assets_slot);
+      if (st->release_assets_pg_slot) {
+        GtkWidget *prev_btn = nullptr;
+        GtkWidget *next_btn = nullptr;
+#ifdef NHUB_HAS_NUI
+        GtkWidget *pg = nui::gtk3::make_pagination(
+            apg.info.c_str(), apg.can_prev, apg.can_next, &prev_btn, &next_btn);
+#else
+        GtkWidget *pg = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        GtkWidget *info_lbl = gtk_label_new(apg.info.c_str());
+        gtk_widget_set_halign(info_lbl, GTK_ALIGN_START);
+        gtk_box_pack_start(GTK_BOX(pg), info_lbl, TRUE, TRUE, 0);
+        prev_btn = gtk_button_new_with_label("Prev");
+        gtk_widget_set_sensitive(prev_btn, apg.can_prev ? TRUE : FALSE);
+        next_btn = gtk_button_new_with_label("Next");
+        gtk_widget_set_sensitive(next_btn, apg.can_next ? TRUE : FALSE);
+        gtk_box_pack_end(GTK_BOX(pg), next_btn, FALSE, FALSE, 0);
+        gtk_box_pack_end(GTK_BOX(pg), prev_btn, FALSE, FALSE, 0);
+#endif
+        if (prev_btn) g_signal_connect(prev_btn, "clicked", G_CALLBACK(on_release_assets_prev), st);
+        if (next_btn) g_signal_connect(next_btn, "clicked", G_CALLBACK(on_release_assets_next), st);
+        gtk_box_pack_start(GTK_BOX(st->release_assets_pg_slot), pg, TRUE, TRUE, 0);
+        gtk_widget_show_all(st->release_assets_pg_slot);
+      }
     }
   }
   if (st->release_empty_card) {
@@ -1983,9 +2088,30 @@ void update_gtk_release_card(GtkHubState *st) {
   }
 }
 
+void on_release_assets_prev(GtkButton *, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st || st->release.assets.empty()) return;
+  if (st->release_asset_page > 0U) st->release_asset_page--;
+  update_gtk_release_card(st);
+  const ReleaseAssetPage apg = paginate_release_assets(
+      st->release, st->release_asset_page, GtkHubState::kGtkAssetPageSize);
+  set_gtk_status(st, "Release assets: " + apg.info, "neutral");
+}
+
+void on_release_assets_next(GtkButton *, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st || st->release.assets.empty()) return;
+  st->release_asset_page++;
+  update_gtk_release_card(st);
+  const ReleaseAssetPage apg = paginate_release_assets(
+      st->release, st->release_asset_page, GtkHubState::kGtkAssetPageSize);
+  set_gtk_status(st, "Release assets: " + apg.info, "neutral");
+}
+
 void on_next_release_asset(GtkButton *, gpointer data) {
   auto *st = static_cast<GtkHubState *>(data);
   if (!st || !cycle_next_release_asset(&st->release, st->opts.checksums_path)) return;
+  st->release_asset_page = find_selected_release_asset_page(st->release, GtkHubState::kGtkAssetPageSize);
   update_gtk_release_card(st);
   set_gtk_status(st,
                  "Selected asset " + st->release.asset + " (" +
@@ -2021,6 +2147,7 @@ void on_load_release_json(GtkButton *, gpointer data) {
       if (ok && st->release.asset != prev_asset && !st->opts.checksums_path.empty()) {
         (void)load_checksums_into_release_state(st->opts.checksums_path, "", &st->release);
       }
+      st->release_asset_page = find_selected_release_asset_page(st->release, GtkHubState::kGtkAssetPageSize);
       update_gtk_release_card(st);
       if (ok) {
         set_gtk_status(st,
@@ -2359,6 +2486,8 @@ int main(int argc, char **argv) {
     gtk_box_pack_start(GTK_BOX(st.release_card), st.release_sha_slot, FALSE, FALSE, 2);
     st.release_assets_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_box_pack_start(GTK_BOX(st.release_card), st.release_assets_slot, FALSE, FALSE, 2);
+    st.release_assets_pg_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_box_pack_start(GTK_BOX(st.release_card), st.release_assets_pg_slot, FALSE, FALSE, 2);
     gtk_box_pack_start(GTK_BOX(body), st.release_card, FALSE, FALSE, 0);
     {
       const EmptyStateCopy rc_empty = release_empty_state_copy();

@@ -393,6 +393,26 @@ int main() {
     auto w2 = build_release_asset_table_rows(multi_rv, 3U, &sel);
     CHECK(w2.size() == 3U && sel == 2);
     CHECK(w2[0].asset == "asset-2.zip" && w2[2].asset == "asset-4.zip" && w2[2].selected);
+
+    /* Release assets pagination & selected-asset page lookup */
+    const auto p_empty = paginate_release_assets(empty_rv, 2U, 4U);
+    CHECK(p_empty.rows.empty() && p_empty.total_assets == 0U && !p_empty.can_prev && !p_empty.can_next);
+    CHECK(p_empty.selected_row == -1 && p_empty.info == "Page 0 of 0  (0 assets)");
+
+    CHECK(find_selected_release_asset_page(multi_rv, 3U) == 1U);
+    const auto p0 = paginate_release_assets(multi_rv, 0U, 3U);
+    CHECK(p0.page == 0U && p0.total_pages == 2U && p0.total_assets == 5U);
+    CHECK(p0.rows.size() == 3U && !p0.can_prev && p0.can_next && p0.selected_row == -1);
+    CHECK(p0.info == "Page 1 of 2  (1-3 of 5)");
+    CHECK(p0.rows[0].asset == "asset-0.zip" && p0.rows[2].asset == "asset-2.zip");
+
+    const auto p1 = paginate_release_assets(multi_rv, 99U, 3U);
+    CHECK(p1.page == 1U && p1.rows.size() == 2U && p1.can_prev && !p1.can_next);
+    CHECK(p1.selected_row == 1 && p1.info == "Page 2 of 2  (4-5 of 5)");
+    CHECK(p1.rows[0].asset == "asset-3.zip" && p1.rows[1].asset == "asset-4.zip" && p1.rows[1].selected);
+
+    const auto p_zero = paginate_release_assets(multi_rv, 0U, 0U);
+    CHECK(p_zero.page_size == 4U && p_zero.rows.size() == 4U);
   }
 
   /* Shared Studio section copy strings */

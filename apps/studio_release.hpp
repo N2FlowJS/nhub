@@ -821,6 +821,35 @@ struct ReleaseAssetTableRow {
   bool selected = false;
 };
 
+inline size_t find_active_release_asset_index(const ReleaseViewState &rv) {
+  for (size_t i = 0U; i < rv.assets.size(); i++) {
+    if (rv.assets[i].name == rv.asset) return i;
+  }
+  return rv.assets.size();
+}
+
+inline void append_release_asset_table_rows(
+    const ReleaseViewState &rv,
+    size_t start,
+    size_t end,
+    size_t active_idx,
+    std::vector<ReleaseAssetTableRow> *rows,
+    int *out_selected_row) {
+  if (!rows) return;
+  rows->reserve(end - start);
+  for (size_t i = start; i < end; i++) {
+    ReleaseAssetTableRow r;
+    r.asset = rv.assets[i].name;
+    r.size = format_bytes_human(rv.assets[i].size);
+    r.selected = (i == active_idx);
+    r.state = r.selected ? "SELECTED" : "AVAILABLE";
+    if (r.selected && out_selected_row) {
+      *out_selected_row = static_cast<int>(rows->size());
+    }
+    rows->push_back(r);
+  }
+}
+
 inline std::vector<ReleaseAssetTableRow> build_release_asset_table_rows(
     const ReleaseViewState &rv,
     size_t max_rows = 4U,
@@ -829,32 +858,58 @@ inline std::vector<ReleaseAssetTableRow> build_release_asset_table_rows(
   std::vector<ReleaseAssetTableRow> rows;
   if (rv.assets.empty() || max_rows == 0U) return rows;
 
-  size_t active_idx = rv.assets.size();
-  for (size_t i = 0U; i < rv.assets.size(); i++) {
-    if (rv.assets[i].name == rv.asset) {
-      active_idx = i;
-      break;
-    }
-  }
-
+  const size_t active_idx = find_active_release_asset_index(rv);
   size_t start = 0U;
   if (active_idx < rv.assets.size() && rv.assets.size() > max_rows && active_idx >= max_rows) {
     start = active_idx - max_rows + 1U;
   }
   const size_t end = (start + max_rows < rv.assets.size()) ? (start + max_rows) : rv.assets.size();
-  rows.reserve(end - start);
-  for (size_t i = start; i < end; i++) {
-    ReleaseAssetTableRow r;
-    r.asset = rv.assets[i].name;
-    r.size = format_bytes_human(rv.assets[i].size);
-    r.selected = (i == active_idx);
-    r.state = r.selected ? "SELECTED" : "AVAILABLE";
-    if (r.selected && out_selected_row) {
-      *out_selected_row = static_cast<int>(rows.size());
-    }
-    rows.push_back(r);
-  }
+  append_release_asset_table_rows(rv, start, end, active_idx, &rows, out_selected_row);
   return rows;
+}
+
+struct ReleaseAssetPage {
+  std::vector<ReleaseAssetTableRow> rows;
+  std::string info;
+  size_t page = 0U;
+  size_t page_size = 4U;
+  size_t total_assets = 0U;
+  size_t total_pages = 1U;
+  int selected_row = -1;
+  bool can_prev = false;
+  bool can_next = false;
+};
+
+inline size_t find_selected_release_asset_page(
+    const ReleaseViewState &rv,
+    size_t page_size = 4U) {
+  const size_t eff_size = (page_size == 0U) ? 4U : page_size;
+  const size_t active_idx = find_active_release_asset_index(rv);
+  return (active_idx < rv.assets.size()) ? (active_idx / eff_size) : 0U;
+}
+
+inline ReleaseAssetPage paginate_release_assets(
+    const ReleaseViewState &rv,
+    size_t page,
+    size_t page_size = 4U) {
+  ReleaseAssetPage pg;
+  pg.page_size = (page_size == 0U) ? 4U : page_size;
+  pg.total_assets = rv.assets.size();
+  pg.info = "Page 0 of 0  (0 assets)";
+  if (rv.assets.empty()) return pg;
+
+  pg.total_pages = (pg.total_assets + pg.page_size - 1U) / pg.page_size;
+  pg.page = (page >= pg.total_pages) ? (pg.total_pages - 1U) : page;
+  const size_t start = pg.page * pg.page_size;
+  const size_t end = (start + pg.page_size < pg.total_assets) ? (start + pg.page_size) : pg.total_assets;
+  const size_t active_idx = find_active_release_asset_index(rv);
+  append_release_asset_table_rows(rv, start, end, active_idx, &pg.rows, &pg.selected_row);
+  pg.can_prev = (pg.page > 0U);
+  pg.can_next = (pg.page + 1U < pg.total_pages);
+  pg.info = "Page " + std::to_string(pg.page + 1U) + " of " + std::to_string(pg.total_pages) +
+            "  (" + std::to_string(start + 1U) + "-" + std::to_string(end) +
+            " of " + std::to_string(pg.total_assets) + ")";
+  return pg;
 }
 
 struct HubSectionCopy {
