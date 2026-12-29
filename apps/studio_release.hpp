@@ -531,6 +531,25 @@ inline ReleaseKvFields format_release_kv_fields(const ReleaseViewState &rv) {
   return kv;
 }
 
+inline std::string primary_sha256_for_copy(const ReleaseViewState &rv) {
+  if (!rv.active) return "";
+  if (!rv.actual_sha256.empty()) return rv.actual_sha256;
+  return rv.expected_sha256;
+}
+
+inline std::string format_release_sha256_block(const ReleaseViewState &rv) {
+  if (!rv.active) return "";
+  std::string out;
+  if (!rv.expected_sha256.empty()) {
+    out += "expected: " + rv.expected_sha256;
+  }
+  if (!rv.actual_sha256.empty()) {
+    if (!out.empty()) out += "\n";
+    out += "actual:   " + rv.actual_sha256;
+  }
+  return out;
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */

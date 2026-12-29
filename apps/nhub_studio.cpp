@@ -615,6 +615,7 @@ constexpr int ID_BTN_LOAD_RELEASE_JSON = 106;
 constexpr int ID_BTN_OPEN_DOWNLOAD = 107;
 constexpr int ID_BTN_OPEN_CHECKSUMS = 108;
 constexpr int ID_BTN_NEXT_ASSET = 109;
+constexpr int ID_BTN_COPY_SHA256 = 110;
 constexpr int ID_BTN_BASE = 200;
 constexpr int ID_BTN_LAUNCH_BASE = 300;
 constexpr int ID_BTN_DAEMON_BASE = 450;
@@ -640,6 +641,7 @@ struct WinState {
   HWND btn_open_download = nullptr;
   HWND btn_open_checksums = nullptr;
   HWND btn_next_asset = nullptr;
+  HWND btn_copy_sha256 = nullptr;
   std::vector<HWND> btn_releases;
   std::vector<HWND> btn_launches;
   std::vector<HWND> btn_daemons;
@@ -730,6 +732,10 @@ void layout_win_controls(HWND hwnd) {
     rx -= 86;
     MoveWindow(g_win.btn_next_asset, rx, y + 20, 86, 28, TRUE);
   }
+  if (g_win.btn_copy_sha256) {
+    int cw = (w > 160) ? 98 : 74;
+    MoveWindow(g_win.btn_copy_sha256, w - 36 - cw - 6, y + 114, cw, 22, TRUE);
+  }
 }
 
 void rebuild_release_buttons(HWND hwnd) {
@@ -760,6 +766,10 @@ void rebuild_release_buttons(HWND hwnd) {
   if (g_win.btn_next_asset) {
     DestroyWindow(g_win.btn_next_asset);
     g_win.btn_next_asset = nullptr;
+  }
+  if (g_win.btn_copy_sha256) {
+    DestroyWindow(g_win.btn_copy_sha256);
+    g_win.btn_copy_sha256 = nullptr;
   }
   RECT rc;
   GetClientRect(hwnd, &rc);
@@ -826,6 +836,14 @@ void rebuild_release_buttons(HWND hwnd) {
           L"BUTTON", L"Next Asset", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
           rx, y + 20, 86, 28, hwnd,
           reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_NEXT_ASSET)),
+          nullptr, nullptr);
+    }
+    if (!format_release_sha256_block(g_win.release).empty()) {
+      int cw = (w > 160) ? 98 : 74;
+      g_win.btn_copy_sha256 = CreateWindowW(
+          L"BUTTON", L"Copy SHA-256", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+          w - 36 - cw - 6, y + 114, cw, 22, hwnd,
+          reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_COPY_SHA256)),
           nullptr, nullptr);
     }
   }
@@ -925,7 +943,9 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     }
   }
   if (g_win.release.active) {
-    RECT rcard = {20, y, w - 20, y + 114};
+    const std::string sha_block = format_release_sha256_block(g_win.release);
+    const int rcard_h = sha_block.empty() ? 114 : 188;
+    RECT rcard = {20, y, w - 20, y + rcard_h};
     nui::win32::draw_card(hdc, rcard, p);
     SelectObject(hdc, g_win.theme.font_bold);
     SetTextColor(hdc, p.accent_text);
@@ -962,6 +982,12 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
       RECT kv_rc = {kx, y + 64, kx + kv_w, y + 106};
       std::wstring w_kval = utf8_to_wide(kv_vals[k]);
       nui::win32::draw_kv_item(hdc, kv_rc, kv_keys[k], w_kval.c_str(), g_win.theme);
+    }
+    if (!sha_block.empty()) {
+      RECT sha_rc = {36, y + 112, w - 36, y + 178};
+      std::wstring w_sha = utf8_to_wide(sha_block);
+      nui::win32::draw_code_block(
+          hdc, sha_rc, L"SHA-256 Verification Digests", w_sha.c_str(), g_win.theme);
     }
   } else {
     const EmptyStateCopy rc_empty = release_empty_state_copy();
@@ -1159,6 +1185,19 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
+      if (id == ID_BTN_COPY_SHA256) {
+        const std::string digest = primary_sha256_for_copy(g_win.release);
+#ifdef NHUB_HAS_NUI
+        const bool copied = !digest.empty() && nui::win32::copy_utf8_to_clipboard(hwnd, digest.c_str());
+#else
+        const bool copied = false;
+#endif
+        g_win.status_text = copied ? ("Copied SHA-256 digest: " + digest)
+                                   : "Failed to copy SHA-256 digest.";
+        g_win.status_tone = action_result_tone(copied);
+        InvalidateRect(hwnd, nullptr, TRUE);
+        return 0;
+      }
       if (id == ID_BTN_THEME) {
         g_win.dark = !g_win.dark;
 #ifdef NHUB_HAS_NUI
@@ -1267,7 +1306,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
       L"NHubStudioWindow",
       L"nhub \x2014 N2FlowJS Hub v" NHUB_VERSION_STR,
       WS_OVERLAPPEDWINDOW,
-      CW_USEDEFAULT, CW_USEDEFAULT, 960, 640,
+      CW_USEDEFAULT, CW_USEDEFAULT, 960, 700,
       nullptr, nullptr, hInst, nullptr);
   if (!hwnd) return 1;
   ShowWindow(hwnd, nShow);
@@ -1302,6 +1341,7 @@ struct GtkHubState {
   GtkWidget *release_label = nullptr;
   GtkWidget *release_badge_slot = nullptr;
   GtkWidget *release_kv_slot = nullptr;
+  GtkWidget *release_sha_slot = nullptr;
   GtkWidget *release_next_btn = nullptr;
   GtkWidget *release_dl_btn = nullptr;
   GtkWidget *release_sums_btn = nullptr;
@@ -1369,6 +1409,23 @@ void on_open_release_checksums(GtkButton *, gpointer data) {
   if (!st || !nhub_valid_github_url(st->release.checksums_url.c_str())) return;
   on_open_releases(nullptr, const_cast<char *>(st->release.checksums_url.c_str()));
   set_gtk_status(st, "Opened SHA256SUMS URL in browser.");
+}
+
+void on_copy_release_sha256(GtkButton *, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st) return;
+  const std::string digest = primary_sha256_for_copy(st->release);
+  if (digest.empty()) {
+    set_gtk_status(st, "No SHA-256 digest available to copy.", "err");
+    return;
+  }
+  GtkClipboard *clip = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+  if (!clip) {
+    set_gtk_status(st, "Clipboard unavailable.", "err");
+    return;
+  }
+  gtk_clipboard_set_text(clip, digest.c_str(), static_cast<gint>(digest.size()));
+  set_gtk_status(st, "Copied SHA-256 digest: " + digest, "ok");
 }
 
 void on_launch_app(GtkButton *btn, gpointer data) {
@@ -1576,6 +1633,26 @@ void update_gtk_release_card(GtkHubState *st) {
       gtk_box_pack_start(GTK_BOX(st->release_kv_slot), lbl, TRUE, TRUE, 0);
 #endif
       gtk_widget_show_all(st->release_kv_slot);
+    }
+  }
+  if (st->release_sha_slot) {
+    clear_gtk_container(st->release_sha_slot);
+    const std::string sha_block = format_release_sha256_block(st->release);
+    if (!sha_block.empty()) {
+#ifdef NHUB_HAS_NUI
+      GtkWidget *copy_btn = nui::gtk3::make_secondary_button("Copy SHA-256");
+      g_signal_connect(copy_btn, "clicked", G_CALLBACK(on_copy_release_sha256), st);
+      gtk_box_pack_start(
+          GTK_BOX(st->release_sha_slot),
+          nui::gtk3::make_code_block("SHA-256 Verification Digests", sha_block.c_str(), copy_btn),
+          TRUE, TRUE, 0);
+#else
+      GtkWidget *lbl = gtk_label_new(sha_block.c_str());
+      gtk_label_set_selectable(GTK_LABEL(lbl), TRUE);
+      gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+      gtk_box_pack_start(GTK_BOX(st->release_sha_slot), lbl, TRUE, TRUE, 0);
+#endif
+      gtk_widget_show_all(st->release_sha_slot);
     }
   }
   if (st->release_empty_card) {
@@ -1897,6 +1974,8 @@ int main(int argc, char **argv) {
     gtk_box_pack_start(GTK_BOX(st.release_card), rrow, FALSE, FALSE, 0);
     st.release_kv_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_box_pack_start(GTK_BOX(st.release_card), st.release_kv_slot, FALSE, FALSE, 4);
+    st.release_sha_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_box_pack_start(GTK_BOX(st.release_card), st.release_sha_slot, FALSE, FALSE, 2);
     gtk_box_pack_start(GTK_BOX(body), st.release_card, FALSE, FALSE, 0);
     {
       const EmptyStateCopy rc_empty = release_empty_state_copy();

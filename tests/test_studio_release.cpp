@@ -223,6 +223,24 @@ int main() {
   CHECK(meta_act_kv.update == "Up to date vs 1.0.0");
   CHECK(meta_act_kv.sha256_preview == std::string(win_hex).substr(0U, 16U) + "...");
 
+  /* SHA-256 verification digest block & copy target helper */
+  CHECK(format_release_sha256_block(inactive_rv).empty());
+  CHECK(primary_sha256_for_copy(inactive_rv).empty());
+
+  meta_rv.actual_sha256.clear();
+  meta_rv.expected_sha256 = win_hex;
+  CHECK(format_release_sha256_block(meta_rv) == std::string("expected: ") + win_hex);
+  CHECK(primary_sha256_for_copy(meta_rv) == win_hex);
+
+  meta_rv.actual_sha256 = lin_hex;
+  CHECK(format_release_sha256_block(meta_rv) ==
+        std::string("expected: ") + win_hex + "\nactual:   " + lin_hex);
+  CHECK(primary_sha256_for_copy(meta_rv) == lin_hex);
+
+  meta_rv.expected_sha256.clear();
+  CHECK(format_release_sha256_block(meta_rv) == std::string("actual:   ") + lin_hex);
+  CHECK(primary_sha256_for_copy(meta_rv) == lin_hex);
+
   std::remove(rel_path.c_str());
   std::remove(sums_path.c_str());
   std::remove(win_file.c_str());
