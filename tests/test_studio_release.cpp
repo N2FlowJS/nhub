@@ -466,6 +466,16 @@ int main() {
     CHECK(!fallback.selected);
   }
 
+  /* Shared App Search status telemetry */
+  {
+    CHECK(format_app_search_status(2U, 4U, AppFilterMode::ALL, " nbase ") ==
+          "Showing 2 / 4 apps matching \"nbase\".");
+    CHECK(format_app_search_status(1U, 4U, AppFilterMode::RUNNING, "") ==
+          "Showing 1 / 4 apps (Running Only).");
+    CHECK(format_app_search_status(0U, 4U, AppFilterMode::INSTALLED, "xyz") ==
+          "Showing 0 / 4 apps (Installed Only) matching \"xyz\".");
+  }
+
   std::remove(valid_reg.c_str());
   std::remove(bad_reg.c_str());
   std::remove(rel_path.c_str());

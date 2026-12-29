@@ -965,6 +965,23 @@ inline AppListItemCopy format_app_list_item(
   return item;
 }
 
+inline std::string format_app_search_status(
+    size_t visible,
+    size_t total,
+    AppFilterMode mode,
+    const std::string &query) {
+  const std::string q = trim_ascii_copy(query);
+  std::string msg = "Showing " + std::to_string(visible) + " / " + std::to_string(total) + " apps";
+  if (mode != AppFilterMode::ALL) {
+    msg += std::string(" (") + app_filter_label(mode) + ")";
+  }
+  if (!q.empty()) {
+    msg += " matching \"" + q + "\"";
+  }
+  msg += ".";
+  return msg;
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */
