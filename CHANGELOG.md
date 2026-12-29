@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **App Search Input (`nui::gtk3::make_input()` & `--search <query>`) in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`, `tests/test_nhub_studio.cmake`)**: Added `trim_ascii_copy()`, `app_matches_search()`, and `app_matches_query()` helpers plus search-aware `filtered_apps_empty_state_copy()`; added live app search (`Search apps...`) using `nui::gtk3::make_input()` on Linux GTK3 and Win32 `EDIT` (`EN_CHANGE`) alongside the `All Apps` / `Installed Only` / `Running Only` filter; added `--search <query>` CLI flag and additive `"search"` / `"visible_apps"` JSON fields in `--dump-status`; and expanded unit (`nhub_studio_release_suite`) and smoke (`nhub_studio_smoke`) tests.
+
 ### Fixed
 - **Stale Release Metadata Reset & Shared Status Recomputation in `nhub-studio` (`apps/nhub_studio.cpp`, `tests/test_nhub_studio.cmake`, `README.md`)**: Extracted shared `recompute_release_status()` and `clear_parsed_release_metadata()` helpers so reloading `Release JSON` clears prior `tag`, `html_url`, `download_url`, `checksums_url`, `asset_size`, `draft`, and `prerelease` fields before parsing (preventing stale links or sizes on parse failures), resets `expected_sha256` if the selected asset changes (re-evaluating loaded `Checksums` in GTK3 and Win32 interactive loaders), documented `release-assets` in `README.md`, and added JSON reset assertions in `nhub_studio_smoke`.
 - **Strict SemVer Validation & Registry Port Collision Prevention (`src/semver.c`, `src/semver_internal.h`, `src/registry.c`, `apps/nhub_cli.c`, `tests/test_nhub.c`, `tests/test_nhub_cli.cmake`)**:

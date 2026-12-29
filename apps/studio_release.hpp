@@ -574,7 +574,58 @@ inline bool app_matches_filter(size_t installed_bins, bool port_open, AppFilterM
   return true;
 }
 
-inline EmptyStateCopy filtered_apps_empty_state_copy(AppFilterMode mode) {
+inline std::string trim_ascii_copy(const std::string &s) {
+  size_t start = 0U;
+  while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start]))) {
+    start++;
+  }
+  size_t end = s.size();
+  while (end > start && std::isspace(static_cast<unsigned char>(s[end - 1U]))) {
+    end--;
+  }
+  return s.substr(start, end - start);
+}
+
+inline bool app_matches_search(const std::string &id,
+                               const std::string &repo,
+                               const std::string &description,
+                               unsigned short port,
+                               const std::string &query) {
+  const std::string q = trim_ascii_copy(query);
+  if (q.empty()) return true;
+  std::string low_q;
+  low_q.reserve(q.size());
+  for (unsigned char ch : q) {
+    low_q.push_back(static_cast<char>(std::tolower(ch)));
+  }
+  if (contains_ci(id, low_q.c_str()) ||
+      contains_ci(repo, low_q.c_str()) ||
+      contains_ci(description, low_q.c_str())) {
+    return true;
+  }
+  if (port > 0U && std::to_string(port).find(low_q) != std::string::npos) {
+    return true;
+  }
+  return false;
+}
+
+inline bool app_matches_query(size_t installed_bins,
+                              bool port_open,
+                              AppFilterMode mode,
+                              const std::string &id,
+                              const std::string &repo,
+                              const std::string &description,
+                              unsigned short port,
+                              const std::string &query) {
+  return app_matches_filter(installed_bins, port_open, mode) &&
+         app_matches_search(id, repo, description, port, query);
+}
+
+inline EmptyStateCopy filtered_apps_empty_state_copy(AppFilterMode mode, const std::string &query = "") {
+  if (!trim_ascii_copy(query).empty()) {
+    return {"No Matching Apps Found",
+            "Clear the search query or switch filter to All Apps."};
+  }
   if (mode == AppFilterMode::RUNNING) {
     return {"No Running Services",
             "Start an installed daemon below or switch filter to All Apps."};

@@ -245,6 +245,7 @@ struct HubCliOptions {
   std::string asset_name;
   std::string checksums_path;
   std::string verify_file_path;
+  std::string search_query;
   bool custom_registry = false;
   bool custom_bin_dir = false;
   bool auto_asset = false;
@@ -379,6 +380,12 @@ bool parse_hub_args(int argc, char **argv, HubCliOptions *opts) {
         return false;
       }
       opts->verify_file_path = val;
+    } else if (std::strcmp(arg, "--search") == 0) {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "Missing value for --search\n");
+        return false;
+      }
+      opts->search_query = argv[++i];
     } else if (arg[0] == '-') {
       std::fprintf(stderr, "Unknown option: %s\n", arg);
       return false;
@@ -407,7 +414,7 @@ bool parse_hub_args(int argc, char **argv, HubCliOptions *opts) {
 void print_studio_usage(const char *prog) {
   std::printf(
       "nhub-studio v%s\n"
-      "Usage: %s [apps.json | --registry <apps.json>] [--bin-dir <dir>] [--dump-status]\n"
+      "Usage: %s [apps.json | --registry <apps.json>] [--bin-dir <dir>] [--search <query>] [--dump-status]\n"
       "          [--release-json <file>] [--current-version <semver>] [--asset <name> | --auto-asset] [--checksums <SHA256SUMS>] [--verify-file <file>]\n",
       NHUB_VERSION_STR, prog ? prog : "nhub-studio");
 }
@@ -491,18 +498,32 @@ void print_json_str_array(const std::vector<std::string> &items) {
   std::printf("]");
 }
 
-void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv = nullptr) {
+void print_hub_status_json(const HubSnapshot &snap,
+                           const ReleaseViewState *rv = nullptr,
+                           const std::string &search_query = "") {
   std::string esc_org = json_escape(snap.organization);
   std::string esc_src = json_escape(snap.source);
   std::string esc_bin = json_escape(snap.bin_dir);
+  const std::string trimmed_q = trim_ascii_copy(search_query);
+  std::string esc_search = json_escape(trimmed_q);
+  size_t visible_apps = 0U;
+  for (const auto &app : snap.apps) {
+    if (app_matches_query(app.installed_bins, app.port_open, AppFilterMode::ALL,
+                          app.id, app.repo, app.description, app.port, trimmed_q)) {
+      visible_apps++;
+    }
+  }
   const int install_pct = compute_install_percent_int(snap.total_installed, snap.total_bins);
   std::printf(
-      "{\"organization\":\"%s\",\"source\":\"%s\",\"bin_dir\":\"%s\",\"app_count\":%llu,"
+      "{\"organization\":\"%s\",\"source\":\"%s\",\"bin_dir\":\"%s\",\"search\":\"%s\","
+      "\"app_count\":%llu,\"visible_apps\":%llu,"
       "\"total_installed\":%llu,\"total_bins\":%llu,\"install_percent\":%d,\"total_running\":%llu,\"apps\":[",
       esc_org.c_str(),
       esc_src.c_str(),
       esc_bin.c_str(),
+      esc_search.c_str(),
       static_cast<unsigned long long>(snap.apps.size()),
+      static_cast<unsigned long long>(visible_apps),
       static_cast<unsigned long long>(snap.total_installed),
       static_cast<unsigned long long>(snap.total_bins),
       install_pct,
@@ -626,6 +647,7 @@ constexpr int ID_BTN_OPEN_CHECKSUMS = 108;
 constexpr int ID_BTN_NEXT_ASSET = 109;
 constexpr int ID_BTN_COPY_SHA256 = 110;
 constexpr int ID_CMB_APP_FILTER = 111;
+constexpr int ID_EDT_SEARCH = 112;
 constexpr int ID_BTN_BASE = 200;
 constexpr int ID_BTN_LAUNCH_BASE = 300;
 constexpr int ID_BTN_DAEMON_BASE = 450;
@@ -641,8 +663,10 @@ struct WinState {
   nui::win32::Win32Theme theme;
 #endif
   AppFilterMode app_filter = AppFilterMode::ALL;
+  std::string search_query;
   std::string status_text = "Ready.";
   std::string status_tone = "neutral";
+  HWND edt_search = nullptr;
   HWND cmb_app_filter = nullptr;
   HWND btn_release_json = nullptr;
   HWND btn_checksums = nullptr;
@@ -709,6 +733,9 @@ void layout_win_controls(HWND hwnd) {
   }
   if (g_win.btn_theme) {
     MoveWindow(g_win.btn_theme, w - 114, 22, 90, 26, TRUE);
+  }
+  if (g_win.edt_search) {
+    MoveWindow(g_win.edt_search, (w > 370) ? (w - 346) : 20, 154, 168, 24, TRUE);
   }
   if (g_win.cmb_app_filter) {
     MoveWindow(g_win.cmb_app_filter, (w > 200) ? (w - 168) : 20, 154, 148, 120, TRUE);
@@ -798,7 +825,9 @@ void rebuild_release_buttons(HWND hwnd) {
   if (w < 320) w = 320;
   int y = 192;
   for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
-    if (!app_matches_filter(g_win.snap.apps[i].installed_bins, g_win.snap.apps[i].port_open, g_win.app_filter)) {
+    const auto &app = g_win.snap.apps[i];
+    if (!app_matches_query(app.installed_bins, app.port_open, g_win.app_filter,
+                           app.id, app.repo, app.description, app.port, g_win.search_query)) {
       g_win.btn_daemons.push_back(nullptr);
       g_win.btn_launches.push_back(nullptr);
       g_win.btn_releases.push_back(nullptr);
@@ -920,7 +949,7 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     DrawTextA(hdc, kpi_vals[k].c_str(), -1, &vrc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
   }
 
-  RECT prog_rc = {20, 152, (w > 220) ? (w - 180) : (w - 20), 180};
+  RECT prog_rc = {20, 152, (w > 380) ? (w - 360) : (w - 20), 180};
   nui::win32::draw_progress_bar(
       hdc, prog_rc, L"Ecosystem Install Coverage",
       compute_install_percent(g_win.snap.total_installed, g_win.snap.total_bins),
@@ -929,14 +958,16 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
   int y = 192;
   int visible_apps = 0;
   for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
-    if (app_matches_filter(g_win.snap.apps[i].installed_bins, g_win.snap.apps[i].port_open, g_win.app_filter)) {
+    const auto &app = g_win.snap.apps[i];
+    if (app_matches_query(app.installed_bins, app.port_open, g_win.app_filter,
+                          app.id, app.repo, app.description, app.port, g_win.search_query)) {
       visible_apps++;
     }
   }
   if (g_win.snap.apps.empty() || visible_apps == 0) {
     const EmptyStateCopy ac = g_win.snap.apps.empty()
                                   ? apps_empty_state_copy()
-                                  : filtered_apps_empty_state_copy(g_win.app_filter);
+                                  : filtered_apps_empty_state_copy(g_win.app_filter, g_win.search_query);
     RECT empty_rc = {20, y, w - 20, y + 102};
     std::wstring wt = utf8_to_wide(ac.title);
     std::wstring wd = utf8_to_wide(ac.description);
@@ -944,7 +975,9 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     y += 116;
   } else {
     for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
-      if (!app_matches_filter(g_win.snap.apps[i].installed_bins, g_win.snap.apps[i].port_open, g_win.app_filter)) {
+      if (!app_matches_query(g_win.snap.apps[i].installed_bins, g_win.snap.apps[i].port_open,
+                             g_win.app_filter, g_win.snap.apps[i].id, g_win.snap.apps[i].repo,
+                             g_win.snap.apps[i].description, g_win.snap.apps[i].port, g_win.search_query)) {
         continue;
       }
       RECT card = {20, y, w - 20, y + 102};
@@ -1101,6 +1134,13 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       g_win.btn_theme = CreateWindowW(L"BUTTON", L"Dark", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                       0, 0, 90, 26, hwnd,
                                       reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_THEME)), nullptr, nullptr);
+      g_win.edt_search = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+                                       0, 0, 168, 24, hwnd,
+                                       reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_EDT_SEARCH)), nullptr, nullptr);
+      if (g_win.edt_search && !g_win.search_query.empty()) {
+        std::wstring wq = utf8_to_wide(g_win.search_query);
+        SetWindowTextW(g_win.edt_search, wq.c_str());
+      }
       g_win.cmb_app_filter = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
                                            0, 0, 148, 120, hwnd,
                                            reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_CMB_APP_FILTER)), nullptr, nullptr);
@@ -1131,6 +1171,17 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_COMMAND: {
       int id = LOWORD(wp);
+      if (id == ID_EDT_SEARCH && HIWORD(wp) == EN_CHANGE && g_win.edt_search) {
+        wchar_t wbuf[256] = {0};
+        GetWindowTextW(g_win.edt_search, wbuf, static_cast<int>(sizeof(wbuf) / sizeof(wbuf[0])));
+        char u8[512] = {0};
+        WideCharToMultiByte(CP_UTF8, 0, wbuf, -1, u8, static_cast<int>(sizeof(u8)), nullptr, nullptr);
+        g_win.search_query = u8;
+        rebuild_release_buttons(hwnd);
+        layout_win_controls(hwnd);
+        InvalidateRect(hwnd, nullptr, TRUE);
+        return 0;
+      }
       if (id == ID_CMB_APP_FILTER && HIWORD(wp) == CBN_SELCHANGE && g_win.cmb_app_filter) {
         int sel = static_cast<int>(SendMessageW(g_win.cmb_app_filter, CB_GETCURSEL, 0, 0));
         g_win.app_filter = parse_app_filter_index(sel);
@@ -1361,10 +1412,11 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
   if (opts.dump_status) {
     HubSnapshot snap = load_hub_snapshot(opts.registry_path.c_str(), opts.bin_dir.c_str(), !opts.custom_bin_dir);
     ReleaseViewState rv = load_release_view(opts);
-    print_hub_status_json(snap, &rv);
+    print_hub_status_json(snap, &rv, opts.search_query);
     return 0;
   }
   g_win.opts = opts;
+  g_win.search_query = opts.search_query;
   g_win.snap = load_hub_snapshot(g_win.opts.registry_path.c_str(), g_win.opts.bin_dir.c_str(), !g_win.opts.custom_bin_dir);
   g_win.release = load_release_view(g_win.opts);
   WNDCLASSW wc = {};
@@ -1399,9 +1451,11 @@ namespace {
 struct GtkHubState {
   bool dark = false;
   AppFilterMode app_filter = AppFilterMode::ALL;
+  std::string search_query;
   HubCliOptions opts;
   GtkWidget *window = nullptr;
   GtkWidget *theme_btn = nullptr;
+  GtkWidget *search_entry = nullptr;
   GtkWidget *filter_combo = nullptr;
   GtkWidget *apps_box = nullptr;
   GtkWidget *kpi_count = nullptr;
@@ -1565,10 +1619,22 @@ void on_filter_changed(GtkComboBox *combo, gpointer data) {
   set_gtk_status(st, std::string("Filter: ") + app_filter_label(st->app_filter) + ".");
 }
 
+void on_search_changed(GtkEditable *editable, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st || !editable) return;
+  const char *txt = gtk_entry_get_text(GTK_ENTRY(editable));
+  st->search_query = txt ? txt : "";
+  populate_apps(st);
+}
+
 [[maybe_unused]] void on_show_all_apps(GtkButton *, gpointer data) {
   auto *st = static_cast<GtkHubState *>(data);
   if (!st) return;
   st->app_filter = AppFilterMode::ALL;
+  st->search_query.clear();
+  if (st->search_entry) {
+    gtk_entry_set_text(GTK_ENTRY(st->search_entry), "");
+  }
   if (st->filter_combo) {
     gtk_combo_box_set_active(GTK_COMBO_BOX(st->filter_combo), 0);
   } else {
@@ -1615,7 +1681,8 @@ void populate_apps(GtkHubState *st) {
 
   size_t visible_apps = 0U;
   for (const auto &app : st->snap.apps) {
-    if (!app_matches_filter(app.installed_bins, app.port_open, st->app_filter)) {
+    if (!app_matches_query(app.installed_bins, app.port_open, st->app_filter,
+                           app.id, app.repo, app.description, app.port, st->search_query)) {
       continue;
     }
     visible_apps++;
@@ -1688,7 +1755,7 @@ void populate_apps(GtkHubState *st) {
     gtk_box_pack_start(GTK_BOX(st->apps_box), card, FALSE, FALSE, 0);
   }
   if (!st->snap.apps.empty() && visible_apps == 0U) {
-    const EmptyStateCopy fc = filtered_apps_empty_state_copy(st->app_filter);
+    const EmptyStateCopy fc = filtered_apps_empty_state_copy(st->app_filter, st->search_query);
 #ifdef NHUB_HAS_NUI
     GtkWidget *show_all_btn = nui::gtk3::make_secondary_button("Show All Apps");
     g_signal_connect(show_all_btn, "clicked", G_CALLBACK(on_show_all_apps), st);
@@ -1968,7 +2035,7 @@ int main(int argc, char **argv) {
   if (opts.dump_status) {
     HubSnapshot snap = load_hub_snapshot(opts.registry_path.c_str(), opts.bin_dir.c_str(), !opts.custom_bin_dir);
     ReleaseViewState rv = load_release_view(opts);
-    print_hub_status_json(snap, &rv);
+    print_hub_status_json(snap, &rv, opts.search_query);
     return 0;
   }
 
@@ -1979,6 +2046,7 @@ int main(int argc, char **argv) {
 
   GtkHubState st;
   st.opts = opts;
+  st.search_query = opts.search_query;
   st.snap = load_hub_snapshot(st.opts.registry_path.c_str(), st.opts.bin_dir.c_str(), !st.opts.custom_bin_dir);
   st.release = load_release_view(st.opts);
 
@@ -2077,6 +2145,18 @@ int main(int argc, char **argv) {
 #endif
     gtk_box_pack_end(GTK_BOX(cov_row), st.filter_combo, FALSE, FALSE, 0);
     gtk_box_pack_end(GTK_BOX(cov_row), flt_lbl, FALSE, FALSE, 0);
+#ifdef NHUB_HAS_NUI
+    st.search_entry = nui::gtk3::make_input("Search apps...", st.search_query.c_str());
+#else
+    st.search_entry = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(st.search_entry), "Search apps...");
+    if (!st.search_query.empty()) {
+      gtk_entry_set_text(GTK_ENTRY(st.search_entry), st.search_query.c_str());
+    }
+#endif
+    gtk_widget_set_size_request(st.search_entry, 180, -1);
+    g_signal_connect(st.search_entry, "changed", G_CALLBACK(on_search_changed), &st);
+    gtk_box_pack_end(GTK_BOX(cov_row), st.search_entry, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(body), cov_row, FALSE, FALSE, 0);
   }
 

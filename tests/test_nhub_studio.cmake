@@ -760,3 +760,28 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
     message(FATAL_ERROR "Unexpected prerelease/build-metadata SemVer result: ${OUT_PREREAL} / ${OUT_BUILDMETA}")
   endif()
 endif()
+
+# Verify --search <query> filtering in --dump-status JSON
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --search " nbase " --dump-status
+  RESULT_VARIABLE RC_SRCH_HIT
+  OUTPUT_VARIABLE OUT_SRCH_HIT
+)
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --search "no_such_app_xyz" --dump-status
+  RESULT_VARIABLE RC_SRCH_MISS
+  OUTPUT_VARIABLE OUT_SRCH_MISS
+)
+if(NOT RC_SRCH_HIT EQUAL 0 OR NOT RC_SRCH_MISS EQUAL 0)
+  message(FATAL_ERROR "nhub-studio --search check failed (${RC_SRCH_HIT}/${RC_SRCH_MISS})")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON sh_q GET "${OUT_SRCH_HIT}" search)
+  string(JSON sh_vis GET "${OUT_SRCH_HIT}" visible_apps)
+  string(JSON sm_q GET "${OUT_SRCH_MISS}" search)
+  string(JSON sm_vis GET "${OUT_SRCH_MISS}" visible_apps)
+  if(NOT sh_q STREQUAL "nbase" OR NOT sh_vis EQUAL 1 OR
+     NOT sm_q STREQUAL "no_such_app_xyz" OR NOT sm_vis EQUAL 0)
+    message(FATAL_ERROR "Unexpected --search JSON: ${OUT_SRCH_HIT} / ${OUT_SRCH_MISS}")
+  endif()
+endif()

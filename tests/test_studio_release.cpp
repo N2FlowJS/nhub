@@ -310,6 +310,20 @@ int main() {
   CHECK(draft_al.tone == "neutral");
   CHECK(draft_al.title == "Draft Release Loaded");
 
+  /* App search & combined query helpers */
+  CHECK(app_matches_search("nbase", "N2FlowJS/nbase", "Hybrid vector DB", 1307, ""));
+  CHECK(app_matches_search("nbase", "N2FlowJS/nbase", "Hybrid vector DB", 1307, "  NBASE  "));
+  CHECK(app_matches_search("nflow", "N2FlowJS/nflow", "AI Gateway", 3000, "gateway"));
+  CHECK(app_matches_search("nbase", "N2FlowJS/nbase", "Hybrid vector DB", 1307, "1307"));
+  CHECK(!app_matches_search("nbase", "N2FlowJS/nbase", "Hybrid vector DB", 1307, "missing"));
+
+  CHECK(app_matches_query(1U, false, AppFilterMode::INSTALLED, "nbase", "N2FlowJS/nbase", "Vector DB", 1307, "nbase"));
+  CHECK(!app_matches_query(0U, false, AppFilterMode::INSTALLED, "nbase", "N2FlowJS/nbase", "Vector DB", 1307, "nbase"));
+  CHECK(!app_matches_query(1U, false, AppFilterMode::INSTALLED, "nbase", "N2FlowJS/nbase", "Vector DB", 1307, "nflow"));
+
+  const EmptyStateCopy fs = filtered_apps_empty_state_copy(AppFilterMode::ALL, "zzz");
+  CHECK(std::string(fs.title) == "No Matching Apps Found");
+
   std::remove(rel_path.c_str());
   std::remove(sums_path.c_str());
   std::remove(win_file.c_str());
