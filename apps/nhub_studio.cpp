@@ -312,6 +312,33 @@ std::string path_basename(const std::string &path) {
   return path.substr(pos + 1U);
 }
 
+void recompute_release_status(ReleaseViewState *rv) {
+  if (!rv) return;
+  if (!rv->actual_sha256.empty() && !rv->expected_sha256.empty()) {
+    rv->status = equal_hex64_ci(rv->actual_sha256.c_str(), rv->expected_sha256.c_str())
+                     ? "verified"
+                     : "mismatch";
+  } else if (!rv->actual_sha256.empty()) {
+    rv->status = "hashed";
+  } else if (!rv->expected_sha256.empty()) {
+    rv->status = "expected";
+  } else {
+    rv->status = "pending";
+  }
+}
+
+void clear_parsed_release_metadata(ReleaseViewState *rv) {
+  if (!rv) return;
+  rv->parsed = false;
+  rv->tag.clear();
+  rv->html_url.clear();
+  rv->download_url.clear();
+  rv->checksums_url.clear();
+  rv->asset_size = 0U;
+  rv->draft = false;
+  rv->prerelease = false;
+}
+
 bool verify_file_into_release_state(const std::string &file_path, ReleaseViewState *rv) {
   if (!rv || file_path.empty()) return false;
   rv->active = true;
@@ -327,13 +354,7 @@ bool verify_file_into_release_state(const std::string &file_path, ReleaseViewSta
   }
   rv->error.clear();
   rv->actual_sha256 = actual;
-  if (!rv->expected_sha256.empty()) {
-    rv->status = equal_hex64_ci(actual, rv->expected_sha256.c_str())
-                     ? "verified"
-                     : "mismatch";
-  } else {
-    rv->status = "hashed";
-  }
+  recompute_release_status(rv);
   return true;
 }
 
@@ -367,13 +388,7 @@ bool load_checksums_into_release_state(const std::string &checksums_path,
   }
   rv->error.clear();
   rv->expected_sha256 = hex;
-  if (!rv->actual_sha256.empty()) {
-    rv->status = equal_hex64_ci(rv->actual_sha256.c_str(), hex)
-                     ? "verified"
-                     : "mismatch";
-  } else {
-    rv->status = "expected";
-  }
+  recompute_release_status(rv);
   return true;
 }
 
@@ -442,7 +457,9 @@ bool load_release_json_into_release_state(const std::string &release_json_path,
                                           bool auto_infer_asset,
                                           ReleaseViewState *rv) {
   if (!rv || release_json_path.empty()) return false;
+  const std::string prev_asset = rv->asset;
   rv->active = true;
+  clear_parsed_release_metadata(rv);
   if (!preferred_asset.empty()) {
     rv->asset = preferred_asset;
   }
@@ -450,7 +467,6 @@ bool load_release_json_into_release_state(const std::string &release_json_path,
   bool json_loaded = false;
   if (rv->asset.empty() && auto_infer_asset) {
     if (!read_text_file_bounded(release_json_path, 4U * 1024U * 1024U, &json)) {
-      rv->parsed = false;
       rv->status = "error";
       rv->error = "failed to read release json";
       return false;
@@ -458,28 +474,27 @@ bool load_release_json_into_release_state(const std::string &release_json_path,
     json_loaded = true;
     std::string inferred;
     if (!infer_release_asset_from_json(json, &inferred)) {
-      rv->parsed = false;
       rv->status = "error";
       rv->error = "no downloadable asset found in release json";
       return false;
     }
     rv->asset = inferred;
   }
+  if (rv->asset != prev_asset) {
+    rv->expected_sha256.clear();
+  }
   if (rv->asset.empty()) {
-    rv->parsed = false;
     rv->status = "error";
     rv->error = "missing --asset for --release-json";
     return false;
   }
   if (!json_loaded && !read_text_file_bounded(release_json_path, 4U * 1024U * 1024U, &json)) {
-    rv->parsed = false;
     rv->status = "error";
     rv->error = "failed to read release json";
     return false;
   }
   nhub_release_info_t info;
   if (!nhub_parse_release_json(json.c_str(), rv->asset.c_str(), &info)) {
-    rv->parsed = false;
     rv->status = "error";
     rv->error = "invalid release json or asset not found";
     return false;
@@ -493,15 +508,7 @@ bool load_release_json_into_release_state(const std::string &release_json_path,
   rv->asset_size = info.asset_size;
   rv->draft = info.draft;
   rv->prerelease = info.prerelease;
-  if (rv->status == "none" || rv->status == "error") {
-    rv->status = rv->actual_sha256.empty()
-                     ? (rv->expected_sha256.empty() ? "pending" : "expected")
-                     : (rv->expected_sha256.empty()
-                            ? "hashed"
-                            : (equal_hex64_ci(rv->actual_sha256.c_str(), rv->expected_sha256.c_str())
-                                   ? "verified"
-                                   : "mismatch"));
-  }
+  recompute_release_status(rv);
   return true;
 }
 
@@ -1217,8 +1224,12 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           if (pref.empty() && !g_win.opts.verify_file_path.empty()) {
             pref = path_basename(g_win.opts.verify_file_path);
           }
+          std::string prev_asset = g_win.release.asset;
           if (pref.empty()) g_win.release.asset.clear();
           if (load_release_json_into_release_state(rel_path, pref, pref.empty(), &g_win.release)) {
+            if (g_win.release.asset != prev_asset && !g_win.opts.checksums_path.empty()) {
+              (void)load_checksums_into_release_state(g_win.opts.checksums_path, "", &g_win.release);
+            }
             g_win.status_text = "Loaded release " + g_win.release.tag + " (" + g_win.release.asset +
                                 ", " + std::to_string(g_win.release.asset_size) + " B).";
           } else {
@@ -1675,8 +1686,12 @@ void on_load_release_json(GtkButton *, gpointer data) {
       if (pref.empty() && !st->opts.verify_file_path.empty()) {
         pref = path_basename(st->opts.verify_file_path);
       }
+      std::string prev_asset = st->release.asset;
       if (pref.empty()) st->release.asset.clear();
       bool ok = load_release_json_into_release_state(st->opts.release_json_path, pref, pref.empty(), &st->release);
+      if (ok && st->release.asset != prev_asset && !st->opts.checksums_path.empty()) {
+        (void)load_checksums_into_release_state(st->opts.checksums_path, "", &st->release);
+      }
       update_gtk_release_card(st);
       if (ok) {
         set_gtk_status(st, "Loaded release " + st->release.tag + " (" + st->release.asset +

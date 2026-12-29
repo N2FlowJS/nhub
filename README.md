@@ -6,7 +6,7 @@ Central manager responsible for discovering, verifying (SHA-256), checking updat
 
 - **App Registry (`registry/apps.json`)** — Declarative catalog of N2FlowJS products, GitHub Release repositories, default loopback ports, and per-platform binaries (`--registry <apps.json>`).
 - **Pure C11 SemVer, Release & SHA-256 Core (`include/nhub.h`, `src/`)** — Zero-dependency SemVer comparison (`nhub_cmp_semver`), FIPS 180-4 SHA-256 verification (`SHA256SUMS.txt` / hex), GitHub Release JSON parsing & URL safety validators, and non-blocking `127.0.0.1` service port probing.
-- **`nhub-cli` (`apps/nhub_cli.c`)** — Command-line hub with full `--json` parity across all commands (`list`, `info`, `registry`, `check`, `status`, `cmp`, `sha256`, `verify`, `release-urls`, `api-url`, `parse-release`, `inspect-release`), automatic prefix/registry discovery, and `daemon_ready`/`studio_ready` reporting.
+- **`nhub-cli` (`apps/nhub_cli.c`)** — Command-line hub with full `--json` parity across all commands (`list`, `info`, `registry`, `check`, `status`, `cmp`, `sha256`, `verify`, `release-urls`, `api-url`, `parse-release`, `release-assets`, `inspect-release`), automatic prefix/registry discovery, and `daemon_ready`/`studio_ready` reporting.
 - **Native Desktop Hub (`nhub-studio`, `apps/nhub_studio.cpp`)** — Cross-platform GTK3 (Linux) and Win32 (Windows) desktop application styled with shared `../nui/include` Light/Dark design tokens, live localhost service status badges, one-click daemon `Start` and Studio `Launch`, release verification inspector, and headless `--dump-status` JSON output.
 
 ## Build & Test

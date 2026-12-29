@@ -632,6 +632,9 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
   string(JSON af_st GET "${OUT_AF}" release status)
   string(JSON as_st GET "${OUT_AS}" release status)
   string(JSON as_er GET "${OUT_AS}" release error)
+  string(JSON as_tag GET "${OUT_AS}" release tag)
+  string(JSON as_dl GET "${OUT_AS}" release download_url)
+  string(JSON as_sz GET "${OUT_AS}" release asset_size)
   if(WIN32)
     set(EXPECT_AP_ASSET "nbase-v3.1.0-windows-x64-setup.exe")
   else()
@@ -644,7 +647,10 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
      NOT af_as STREQUAL "custom-portable-archive.bin" OR
      NOT af_st STREQUAL "pending" OR
      NOT as_st STREQUAL "error" OR
-     NOT as_er STREQUAL "no downloadable asset found in release json")
+     NOT as_er STREQUAL "no downloadable asset found in release json" OR
+     NOT as_tag STREQUAL "" OR
+     NOT as_dl STREQUAL "" OR
+     NOT as_sz EQUAL 0)
     message(FATAL_ERROR "Unexpected --auto-asset JSON (${OUT_AP} / ${OUT_AF} / ${OUT_AS})")
   endif()
 endif()
