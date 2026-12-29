@@ -723,7 +723,7 @@ inline ReleaseAlertCopy format_release_alert(const ReleaseViewState &rv) {
                     ". Verify SHA256SUMS before launching.";
     return a;
   }
-  a.tone = "neutral";
+  a.tone = (rv.draft || rv.prerelease) ? "warn" : "neutral";
   if (rv.draft) {
     a.title = "Draft Release Loaded";
     a.description = "Draft metadata (" + (!rv.tag.empty() ? rv.tag : std::string("untagged")) +

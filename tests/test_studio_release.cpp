@@ -307,8 +307,16 @@ int main() {
   draft_rv.update_available = false;
   const ReleaseAlertCopy draft_al = format_release_alert(draft_rv);
   CHECK(draft_al.visible);
-  CHECK(draft_al.tone == "neutral");
+  CHECK(draft_al.tone == "warn");
   CHECK(draft_al.title == "Draft Release Loaded");
+
+  ReleaseViewState pre_rv = draft_rv;
+  pre_rv.draft = false;
+  pre_rv.prerelease = true;
+  const ReleaseAlertCopy pre_al = format_release_alert(pre_rv);
+  CHECK(pre_al.visible);
+  CHECK(pre_al.tone == "warn");
+  CHECK(pre_al.title == "Prerelease Build Loaded");
 
   /* App search & combined query helpers */
   CHECK(app_matches_search("nbase", "N2FlowJS/nbase", "Hybrid vector DB", 1307, ""));

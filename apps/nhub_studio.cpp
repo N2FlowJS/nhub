@@ -633,6 +633,7 @@ nui_tone_t nui_tone_from_name(const char *tone) {
   if (!tone) return NUI_TONE_NEUTRAL;
   if (std::strcmp(tone, "ok") == 0) return NUI_TONE_OK;
   if (std::strcmp(tone, "err") == 0) return NUI_TONE_ERR;
+  if (std::strcmp(tone, "warn") == 0) return NUI_TONE_WARN;
   return NUI_TONE_NEUTRAL;
 }
 #endif

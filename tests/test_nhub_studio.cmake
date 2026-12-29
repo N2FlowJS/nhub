@@ -765,6 +765,26 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
   endif()
 endif()
 
+# Verify prerelease metadata surfaces warning alert tone in --dump-status JSON
+set(PRE_REL_JSON "${CMAKE_CURRENT_BINARY_DIR}/nhub_studio_prerelease.json")
+file(WRITE "${PRE_REL_JSON}" "{\"tag_name\":\"v2.0.0-rc.1\",\"draft\":false,\"prerelease\":true,\"html_url\":\"https://github.com/N2FlowJS/nbase/releases/tag/v2.0.0-rc.1\",\"assets\":[{\"name\":\"nbase-v2.0.0-rc.1-linux-x64.tar.gz\",\"size\":1024,\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v2.0.0-rc.1/nbase-v2.0.0-rc.1-linux-x64.tar.gz\"}]}")
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --release-json "${PRE_REL_JSON}" --auto-asset --dump-status
+  RESULT_VARIABLE RC_PRE_ALERT
+  OUTPUT_VARIABLE OUT_PRE_ALERT
+)
+file(REMOVE "${PRE_REL_JSON}")
+if(NOT RC_PRE_ALERT EQUAL 0)
+  message(FATAL_ERROR "nhub-studio prerelease alert check failed (${RC_PRE_ALERT})")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON pre_al_tone GET "${OUT_PRE_ALERT}" release alert tone)
+  string(JSON pre_al_title GET "${OUT_PRE_ALERT}" release alert title)
+  if(NOT pre_al_tone STREQUAL "warn" OR NOT pre_al_title STREQUAL "Prerelease Build Loaded")
+    message(FATAL_ERROR "Unexpected prerelease alert JSON: ${OUT_PRE_ALERT}")
+  endif()
+endif()
+
 # Verify --search <query> filtering in --dump-status JSON
 execute_process(
   COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --search " nbase " --dump-status
