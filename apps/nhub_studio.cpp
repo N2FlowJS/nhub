@@ -667,7 +667,7 @@ bool pick_open_file_win32(HWND hwnd, const wchar_t *title, const wchar_t *filter
   return true;
 }
 
-std::wstring utf8_to_wide(const std::string &s) {
+[[maybe_unused]] std::wstring utf8_to_wide(const std::string &s) {
   if (s.empty()) return std::wstring();
   int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
   if (n <= 1) return std::wstring();
@@ -882,38 +882,47 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
       g_win.theme);
 
   int y = 192;
-  for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
-    RECT card = {20, y, w - 20, y + 102};
-    nui::win32::draw_card(hdc, card, p);
-    const bool has_launch = !g_win.snap.apps[i].studio_path.empty();
-    const bool has_start = (!g_win.snap.apps[i].daemon_path.empty() && !g_win.snap.apps[i].port_open);
-    int right_pad = 140 + (has_launch ? 90 : 0) + (has_start ? 82 : 0);
-    int dright = (w > right_pad + 50) ? (w - right_pad) : (w - 36);
-    SelectObject(hdc, g_win.theme.font_bold);
-    SetTextColor(hdc, p.accent_text);
-    std::string line1 = g_win.snap.apps[i].id + "  (" + g_win.snap.apps[i].repo + ")  :" +
-                        std::to_string(g_win.snap.apps[i].port) +
-                        (g_win.snap.apps[i].port_open ? " [ONLINE]" : " [offline]") +
-                        "  [installed " +
-                        std::to_string(g_win.snap.apps[i].installed_bins) + "/" +
-                        std::to_string(g_win.snap.apps[i].target_bins) + "]";
-    RECT l1rc = {36, y + 10, dright, y + 32};
-    DrawTextA(hdc, line1.c_str(), -1, &l1rc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-    SelectObject(hdc, g_win.theme.font_ui);
-    SetTextColor(hdc, p.text);
-    std::string detail = format_app_detail(g_win.snap.apps[i]);
-    RECT drc = {36, y + 34, dright, y + 58};
-    DrawTextA(hdc, detail.c_str(), -1, &drc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-    wchar_t w_plbl[64] = {0};
-    std::swprintf(w_plbl, sizeof(w_plbl) / sizeof(w_plbl[0]), L"Installed Bins (%llu/%llu)",
-                  static_cast<unsigned long long>(g_win.snap.apps[i].installed_bins),
-                  static_cast<unsigned long long>(g_win.snap.apps[i].target_bins));
-    RECT aprog = {36, y + 66, w - 36, y + 94};
-    nui::win32::draw_progress_bar(
-        hdc, aprog, w_plbl,
-        compute_install_percent(g_win.snap.apps[i].installed_bins, g_win.snap.apps[i].target_bins),
-        g_win.theme);
+  if (g_win.snap.apps.empty()) {
+    const EmptyStateCopy ac = apps_empty_state_copy();
+    RECT empty_rc = {20, y, w - 20, y + 102};
+    std::wstring wt = utf8_to_wide(ac.title);
+    std::wstring wd = utf8_to_wide(ac.description);
+    nui::win32::draw_empty_state(hdc, empty_rc, wt.c_str(), wd.c_str(), g_win.theme);
     y += 116;
+  } else {
+    for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
+      RECT card = {20, y, w - 20, y + 102};
+      nui::win32::draw_card(hdc, card, p);
+      const bool has_launch = !g_win.snap.apps[i].studio_path.empty();
+      const bool has_start = (!g_win.snap.apps[i].daemon_path.empty() && !g_win.snap.apps[i].port_open);
+      int right_pad = 140 + (has_launch ? 90 : 0) + (has_start ? 82 : 0);
+      int dright = (w > right_pad + 50) ? (w - right_pad) : (w - 36);
+      SelectObject(hdc, g_win.theme.font_bold);
+      SetTextColor(hdc, p.accent_text);
+      std::string line1 = g_win.snap.apps[i].id + "  (" + g_win.snap.apps[i].repo + ")  :" +
+                          std::to_string(g_win.snap.apps[i].port) +
+                          (g_win.snap.apps[i].port_open ? " [ONLINE]" : " [offline]") +
+                          "  [installed " +
+                          std::to_string(g_win.snap.apps[i].installed_bins) + "/" +
+                          std::to_string(g_win.snap.apps[i].target_bins) + "]";
+      RECT l1rc = {36, y + 10, dright, y + 32};
+      DrawTextA(hdc, line1.c_str(), -1, &l1rc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+      SelectObject(hdc, g_win.theme.font_ui);
+      SetTextColor(hdc, p.text);
+      std::string detail = format_app_detail(g_win.snap.apps[i]);
+      RECT drc = {36, y + 34, dright, y + 58};
+      DrawTextA(hdc, detail.c_str(), -1, &drc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+      wchar_t w_plbl[64] = {0};
+      std::swprintf(w_plbl, sizeof(w_plbl) / sizeof(w_plbl[0]), L"Installed Bins (%llu/%llu)",
+                    static_cast<unsigned long long>(g_win.snap.apps[i].installed_bins),
+                    static_cast<unsigned long long>(g_win.snap.apps[i].target_bins));
+      RECT aprog = {36, y + 66, w - 36, y + 94};
+      nui::win32::draw_progress_bar(
+          hdc, aprog, w_plbl,
+          compute_install_percent(g_win.snap.apps[i].installed_bins, g_win.snap.apps[i].target_bins),
+          g_win.theme);
+      y += 116;
+    }
   }
   if (g_win.release.active) {
     RECT rcard = {20, y, w - 20, y + 68};
@@ -941,6 +950,12 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     int rright = (w > rel_pad + 80) ? (w - rel_pad) : (w - 36);
     RECT rrc = {36, y + 36, rright, y + 60};
     DrawTextA(hdc, rsum.c_str(), -1, &rrc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+  } else {
+    const EmptyStateCopy rc_empty = release_empty_state_copy();
+    RECT rempty = {20, y, w - 20, y + 68};
+    std::wstring wt = utf8_to_wide(rc_empty.title);
+    std::wstring wd = utf8_to_wide(rc_empty.description);
+    nui::win32::draw_empty_state(hdc, rempty, wt.c_str(), wd.c_str(), g_win.theme);
   }
   int h = rc.bottom - rc.top;
   if (h > 40) {
@@ -1239,7 +1254,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
       L"NHubStudioWindow",
       L"nhub \x2014 N2FlowJS Hub v" NHUB_VERSION_STR,
       WS_OVERLAPPEDWINDOW,
-      CW_USEDEFAULT, CW_USEDEFAULT, 960, 560,
+      CW_USEDEFAULT, CW_USEDEFAULT, 960, 580,
       nullptr, nullptr, hInst, nullptr);
   if (!hwnd) return 1;
   ShowWindow(hwnd, nShow);
@@ -1270,6 +1285,7 @@ struct GtkHubState {
   GtkWidget *install_prog_bar = nullptr;
   GtkWidget *install_prog_val = nullptr;
   GtkWidget *release_card = nullptr;
+  GtkWidget *release_empty_card = nullptr;
   GtkWidget *release_label = nullptr;
   GtkWidget *release_badge_slot = nullptr;
   GtkWidget *release_next_btn = nullptr;
@@ -1393,6 +1409,8 @@ void on_toggle_theme(GtkButton *, gpointer data) {
   set_gtk_status(st, st->dark ? "Switched to Dark theme." : "Switched to Light theme.");
 }
 
+void on_reload_registry(GtkButton *, gpointer data);
+
 void populate_apps(GtkHubState *st) {
   GList *children = gtk_container_get_children(GTK_CONTAINER(st->apps_box));
   for (GList *it = children; it != nullptr; it = it->next) {
@@ -1417,6 +1435,18 @@ void populate_apps(GtkHubState *st) {
         compute_install_percent(st->snap.total_installed, st->snap.total_bins));
   }
 #endif
+
+  if (st->snap.apps.empty()) {
+    const EmptyStateCopy ac = apps_empty_state_copy();
+#ifdef NHUB_HAS_NUI
+    GtkWidget *reload_empty_btn = nui::gtk3::make_secondary_button("Reload Registry");
+    g_signal_connect(reload_empty_btn, "clicked", G_CALLBACK(on_reload_registry), st);
+    GtkWidget *empty_box = nui::gtk3::make_empty_state(ac.title, ac.description, reload_empty_btn);
+#else
+    GtkWidget *empty_box = gtk_label_new(ac.title);
+#endif
+    gtk_box_pack_start(GTK_BOX(st->apps_box), empty_box, TRUE, TRUE, 0);
+  }
 
   for (const auto &app : st->snap.apps) {
     std::string heading = app.id + "  (" + app.repo + ")  :" + std::to_string(app.port);
@@ -1514,6 +1544,15 @@ void update_gtk_release_card(GtkHubState *st) {
     gtk_label_set_text(GTK_LABEL(st->release_label), rsum.c_str());
     gtk_widget_set_tooltip_text(st->release_label, rsum.empty() ? nullptr : format_release_tooltip(rsum, st->release).c_str());
   }
+  if (st->release_empty_card) {
+    if (st->release.active) {
+      gtk_widget_set_no_show_all(st->release_empty_card, TRUE);
+      gtk_widget_hide(st->release_empty_card);
+    } else {
+      gtk_widget_set_no_show_all(st->release_empty_card, FALSE);
+      gtk_widget_show_all(st->release_empty_card);
+    }
+  }
   if (st->release_card) {
     if (st->release.active) {
       gtk_widget_set_no_show_all(st->release_card, FALSE);
@@ -1531,6 +1570,7 @@ void update_gtk_release_card(GtkHubState *st) {
         gtk_widget_hide(st->release_open_btn);
       }
     } else {
+      gtk_widget_set_no_show_all(st->release_card, TRUE);
       gtk_widget_hide(st->release_card);
     }
   }
@@ -1822,11 +1862,18 @@ int main(int argc, char **argv) {
     gtk_box_pack_end(GTK_BOX(rrow), st.release_next_btn, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(st.release_card), rrow, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(body), st.release_card, FALSE, FALSE, 0);
-    update_gtk_release_card(&st);
-    if (!st.release.active) {
-      gtk_widget_set_no_show_all(st.release_card, TRUE);
-      gtk_widget_hide(st.release_card);
+    {
+      const EmptyStateCopy rc_empty = release_empty_state_copy();
+#ifdef NHUB_HAS_NUI
+      GtkWidget *empty_verify_btn = nui::gtk3::make_secondary_button("Verify File");
+      g_signal_connect(empty_verify_btn, "clicked", G_CALLBACK(on_verify_file), &st);
+      st.release_empty_card = nui::gtk3::make_empty_state(rc_empty.title, rc_empty.description, empty_verify_btn);
+#else
+      st.release_empty_card = gtk_label_new(rc_empty.title);
+#endif
+      gtk_box_pack_start(GTK_BOX(body), st.release_empty_card, FALSE, FALSE, 0);
     }
+    update_gtk_release_card(&st);
   }
 
   GtkWidget *ftr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -1847,18 +1894,7 @@ int main(int argc, char **argv) {
 
   guint timer_id = g_timeout_add(3000, on_refresh_timer, &st);
   gtk_widget_show_all(st.window);
-  if (st.release_next_btn && st.release.assets.size() <= 1U) {
-    gtk_widget_hide(st.release_next_btn);
-  }
-  if (st.release_dl_btn && st.release.download_url.empty()) {
-    gtk_widget_hide(st.release_dl_btn);
-  }
-  if (st.release_sums_btn && st.release.checksums_url.empty()) {
-    gtk_widget_hide(st.release_sums_btn);
-  }
-  if (st.release_open_btn && st.release.html_url.empty()) {
-    gtk_widget_hide(st.release_open_btn);
-  }
+  update_gtk_release_card(&st);
   gtk_main();
   g_source_remove(timer_id);
   if (st.quick_timer_id != 0U) {

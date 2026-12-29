@@ -467,6 +467,21 @@ inline std::string format_release_tooltip(const std::string &rsum, const Release
   return tip;
 }
 
+struct EmptyStateCopy {
+  const char *title;
+  const char *description;
+};
+
+inline EmptyStateCopy apps_empty_state_copy() {
+  return {"No Ecosystem Apps Configured",
+          "Load a valid apps.json registry or click Reload to inspect N2FlowJS services."};
+}
+
+inline EmptyStateCopy release_empty_state_copy() {
+  return {"No Release Loaded",
+          "Load a local GitHub Release JSON, SHA256SUMS.txt, or artifact file to verify checksums and SemVer."};
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */

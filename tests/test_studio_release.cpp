@@ -184,6 +184,13 @@ int main() {
   CHECK(std::string(action_result_tone(true)) == "ok");
   CHECK(std::string(action_result_tone(false)) == "err");
 
+  const EmptyStateCopy ac = apps_empty_state_copy();
+  const EmptyStateCopy rc_empty = release_empty_state_copy();
+  CHECK(ac.title != nullptr && ac.title[0] != '\0');
+  CHECK(ac.description != nullptr && ac.description[0] != '\0');
+  CHECK(rc_empty.title != nullptr && rc_empty.title[0] != '\0');
+  CHECK(rc_empty.description != nullptr && rc_empty.description[0] != '\0');
+
   std::remove(rel_path.c_str());
   std::remove(sums_path.c_str());
   std::remove(win_file.c_str());
