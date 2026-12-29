@@ -191,6 +191,38 @@ int main() {
   CHECK(rc_empty.title != nullptr && rc_empty.title[0] != '\0');
   CHECK(rc_empty.description != nullptr && rc_empty.description[0] != '\0');
 
+  /* Release metadata Key-Value fields formatting */
+  ReleaseViewState inactive_rv;
+  const ReleaseKvFields inactive_kv = format_release_kv_fields(inactive_rv);
+  CHECK(inactive_kv.tag == "\xE2\x80\x94");
+  CHECK(inactive_kv.asset_size == "\xE2\x80\x94");
+  CHECK(inactive_kv.update == "\xE2\x80\x94");
+  CHECK(inactive_kv.sha256_preview == "\xE2\x80\x94");
+
+  CHECK(format_bytes_human(0U) == "\xE2\x80\x94");
+  CHECK(format_bytes_human(512U) == "512 B");
+  CHECK(format_bytes_human(2048U) == "2.0 KiB (2048 B)");
+  CHECK(format_bytes_human(2U * 1048576U) == "2.00 MiB (2097152 B)");
+
+  ReleaseViewState meta_rv = rv;
+  meta_rv.draft = true;
+  meta_rv.prerelease = true;
+  meta_rv.asset_size = 4096U;
+  evaluate_release_update(&meta_rv, "0.9.0");
+  meta_rv.actual_sha256.clear();
+  meta_rv.expected_sha256 = win_hex;
+  const ReleaseKvFields meta_exp_kv = format_release_kv_fields(meta_rv);
+  CHECK(meta_exp_kv.tag == "v1.0.0 [draft] [prerelease]");
+  CHECK(meta_exp_kv.asset_size == "4.0 KiB (4096 B)");
+  CHECK(meta_exp_kv.update == "Update vs 0.9.0");
+  CHECK(meta_exp_kv.sha256_preview == std::string("exp ") + std::string(win_hex).substr(0U, 12U) + "...");
+
+  meta_rv.actual_sha256 = win_hex;
+  evaluate_release_update(&meta_rv, "1.0.0");
+  const ReleaseKvFields meta_act_kv = format_release_kv_fields(meta_rv);
+  CHECK(meta_act_kv.update == "Up to date vs 1.0.0");
+  CHECK(meta_act_kv.sha256_preview == std::string(win_hex).substr(0U, 16U) + "...");
+
   std::remove(rel_path.c_str());
   std::remove(sums_path.c_str());
   std::remove(win_file.c_str());

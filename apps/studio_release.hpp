@@ -482,6 +482,55 @@ inline EmptyStateCopy release_empty_state_copy() {
           "Load a local GitHub Release JSON, SHA256SUMS.txt, or artifact file to verify checksums and SemVer."};
 }
 
+struct ReleaseKvFields {
+  std::string tag = "\xE2\x80\x94";
+  std::string asset_size = "\xE2\x80\x94";
+  std::string update = "\xE2\x80\x94";
+  std::string sha256_preview = "\xE2\x80\x94";
+};
+
+inline std::string format_bytes_human(uint64_t bytes) {
+  if (bytes == 0U) return "\xE2\x80\x94";
+  char buf[64];
+  if (bytes >= 1048576ULL) {
+    std::snprintf(buf, sizeof(buf), "%.2f MiB (%llu B)",
+                  static_cast<double>(bytes) / 1048576.0,
+                  static_cast<unsigned long long>(bytes));
+  } else if (bytes >= 1024ULL) {
+    std::snprintf(buf, sizeof(buf), "%.1f KiB (%llu B)",
+                  static_cast<double>(bytes) / 1024.0,
+                  static_cast<unsigned long long>(bytes));
+  } else {
+    std::snprintf(buf, sizeof(buf), "%llu B",
+                  static_cast<unsigned long long>(bytes));
+  }
+  return buf;
+}
+
+inline ReleaseKvFields format_release_kv_fields(const ReleaseViewState &rv) {
+  ReleaseKvFields kv;
+  if (!rv.active) return kv;
+  if (!rv.tag.empty()) {
+    kv.tag = rv.tag;
+    if (rv.draft) kv.tag += " [draft]";
+    if (rv.prerelease) kv.tag += " [prerelease]";
+  }
+  if (rv.asset_size > 0U) {
+    kv.asset_size = format_bytes_human(rv.asset_size);
+  }
+  if (rv.update_checked) {
+    kv.update = (rv.update_available ? "Update vs " : "Up to date vs ") + rv.current_version;
+  } else if (!rv.current_version.empty()) {
+    kv.update = rv.current_version;
+  }
+  if (!rv.actual_sha256.empty()) {
+    kv.sha256_preview = rv.actual_sha256.substr(0U, 16U) + "...";
+  } else if (!rv.expected_sha256.empty()) {
+    kv.sha256_preview = "exp " + rv.expected_sha256.substr(0U, 12U) + "...";
+  }
+  return kv;
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */

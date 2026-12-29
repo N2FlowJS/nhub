@@ -925,7 +925,7 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     }
   }
   if (g_win.release.active) {
-    RECT rcard = {20, y, w - 20, y + 68};
+    RECT rcard = {20, y, w - 20, y + 114};
     nui::win32::draw_card(hdc, rcard, p);
     SelectObject(hdc, g_win.theme.font_bold);
     SetTextColor(hdc, p.accent_text);
@@ -948,8 +948,21 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
                   (g_win.btn_open_download != nullptr ? 92 : 0) +
                   (g_win.btn_next_asset != nullptr ? 92 : 0);
     int rright = (w > rel_pad + 80) ? (w - rel_pad) : (w - 36);
-    RECT rrc = {36, y + 36, rright, y + 60};
+    RECT rrc = {36, y + 36, rright, y + 58};
     DrawTextA(hdc, rsum.c_str(), -1, &rrc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+    const ReleaseKvFields rkv = format_release_kv_fields(g_win.release);
+    const int kv_inner = (w > 88) ? (w - 72) : 280;
+    const int kv_gap = 8;
+    const int kv_w = (kv_inner - 3 * kv_gap) / 4;
+    const wchar_t *kv_keys[4] = {L"RELEASE TAG", L"ASSET SIZE", L"VERSION CHECK", L"SHA-256 DIGEST"};
+    const std::string kv_vals[4] = {rkv.tag, rkv.asset_size, rkv.update, rkv.sha256_preview};
+    for (int k = 0; k < 4; k++) {
+      int kx = 36 + k * (kv_w + kv_gap);
+      RECT kv_rc = {kx, y + 64, kx + kv_w, y + 106};
+      std::wstring w_kval = utf8_to_wide(kv_vals[k]);
+      nui::win32::draw_kv_item(hdc, kv_rc, kv_keys[k], w_kval.c_str(), g_win.theme);
+    }
   } else {
     const EmptyStateCopy rc_empty = release_empty_state_copy();
     RECT rempty = {20, y, w - 20, y + 68};
@@ -1254,7 +1267,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
       L"NHubStudioWindow",
       L"nhub \x2014 N2FlowJS Hub v" NHUB_VERSION_STR,
       WS_OVERLAPPEDWINDOW,
-      CW_USEDEFAULT, CW_USEDEFAULT, 960, 580,
+      CW_USEDEFAULT, CW_USEDEFAULT, 960, 640,
       nullptr, nullptr, hInst, nullptr);
   if (!hwnd) return 1;
   ShowWindow(hwnd, nShow);
@@ -1288,6 +1301,7 @@ struct GtkHubState {
   GtkWidget *release_empty_card = nullptr;
   GtkWidget *release_label = nullptr;
   GtkWidget *release_badge_slot = nullptr;
+  GtkWidget *release_kv_slot = nullptr;
   GtkWidget *release_next_btn = nullptr;
   GtkWidget *release_dl_btn = nullptr;
   GtkWidget *release_sums_btn = nullptr;
@@ -1543,6 +1557,26 @@ void update_gtk_release_card(GtkHubState *st) {
     std::string rsum = format_release_summary(st->release);
     gtk_label_set_text(GTK_LABEL(st->release_label), rsum.c_str());
     gtk_widget_set_tooltip_text(st->release_label, rsum.empty() ? nullptr : format_release_tooltip(rsum, st->release).c_str());
+  }
+  if (st->release_kv_slot) {
+    clear_gtk_container(st->release_kv_slot);
+    if (st->release.active) {
+      const ReleaseKvFields rkv = format_release_kv_fields(st->release);
+#ifdef NHUB_HAS_NUI
+      const nui::gtk3::KvEntry entries[4] = {
+          {"RELEASE TAG", rkv.tag.c_str()},
+          {"ASSET SIZE", rkv.asset_size.c_str()},
+          {"VERSION CHECK", rkv.update.c_str()},
+          {"SHA-256 DIGEST", rkv.sha256_preview.c_str()}};
+      gtk_box_pack_start(GTK_BOX(st->release_kv_slot), nui::gtk3::make_kv_grid(entries, 4U, 4), TRUE, TRUE, 0);
+#else
+      std::string plain = "tag=" + rkv.tag + "  size=" + rkv.asset_size + "  ver=" + rkv.update + "  sha=" + rkv.sha256_preview;
+      GtkWidget *lbl = gtk_label_new(plain.c_str());
+      gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+      gtk_box_pack_start(GTK_BOX(st->release_kv_slot), lbl, TRUE, TRUE, 0);
+#endif
+      gtk_widget_show_all(st->release_kv_slot);
+    }
   }
   if (st->release_empty_card) {
     if (st->release.active) {
@@ -1861,6 +1895,8 @@ int main(int argc, char **argv) {
     gtk_box_pack_end(GTK_BOX(rrow), st.release_dl_btn, FALSE, FALSE, 0);
     gtk_box_pack_end(GTK_BOX(rrow), st.release_next_btn, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(st.release_card), rrow, FALSE, FALSE, 0);
+    st.release_kv_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_box_pack_start(GTK_BOX(st.release_card), st.release_kv_slot, FALSE, FALSE, 4);
     gtk_box_pack_start(GTK_BOX(body), st.release_card, FALSE, FALSE, 0);
     {
       const EmptyStateCopy rc_empty = release_empty_state_copy();
