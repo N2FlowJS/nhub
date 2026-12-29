@@ -368,6 +368,33 @@ int main() {
   CHECK(classify_win32_button_role(451, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::APP_START_DAEMON);
   CHECK(classify_win32_button_role(101, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::HEADER_TOOL);
 
+  /* Release assets table rows & sliding active window */
+  {
+    ReleaseViewState empty_rv;
+    int sel = 99;
+    CHECK(build_release_asset_table_rows(empty_rv, 4U, &sel).empty());
+    CHECK(sel == -1);
+
+    ReleaseViewState multi_rv;
+    for (int k = 0; k < 5; k++) {
+      ReleaseAssetItem item;
+      item.name = "asset-" + std::to_string(k) + ".zip";
+      item.size = static_cast<uint64_t>(1024 * (k + 1));
+      multi_rv.assets.push_back(item);
+    }
+    multi_rv.asset = "asset-1.zip";
+    auto w1 = build_release_asset_table_rows(multi_rv, 3U, &sel);
+    CHECK(w1.size() == 3U && sel == 1);
+    CHECK(w1[0].asset == "asset-0.zip" && w1[0].state == "AVAILABLE" && !w1[0].selected);
+    CHECK(w1[1].asset == "asset-1.zip" && w1[1].state == "SELECTED" && w1[1].selected);
+    CHECK(w1[2].asset == "asset-2.zip" && w1[2].size == "3.0 KiB (3072 B)");
+
+    multi_rv.asset = "asset-4.zip";
+    auto w2 = build_release_asset_table_rows(multi_rv, 3U, &sel);
+    CHECK(w2.size() == 3U && sel == 2);
+    CHECK(w2[0].asset == "asset-2.zip" && w2[2].asset == "asset-4.zip" && w2[2].selected);
+  }
+
   std::remove(valid_reg.c_str());
   std::remove(bad_reg.c_str());
   std::remove(rel_path.c_str());

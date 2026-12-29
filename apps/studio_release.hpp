@@ -780,6 +780,49 @@ inline StudioButtonRole classify_win32_button_role(
   return StudioButtonRole::HEADER_TOOL;
 }
 
+struct ReleaseAssetTableRow {
+  std::string asset;
+  std::string size;
+  std::string state;
+  bool selected = false;
+};
+
+inline std::vector<ReleaseAssetTableRow> build_release_asset_table_rows(
+    const ReleaseViewState &rv,
+    size_t max_rows = 4U,
+    int *out_selected_row = nullptr) {
+  if (out_selected_row) *out_selected_row = -1;
+  std::vector<ReleaseAssetTableRow> rows;
+  if (rv.assets.empty() || max_rows == 0U) return rows;
+
+  size_t active_idx = rv.assets.size();
+  for (size_t i = 0U; i < rv.assets.size(); i++) {
+    if (rv.assets[i].name == rv.asset) {
+      active_idx = i;
+      break;
+    }
+  }
+
+  size_t start = 0U;
+  if (active_idx < rv.assets.size() && rv.assets.size() > max_rows && active_idx >= max_rows) {
+    start = active_idx - max_rows + 1U;
+  }
+  const size_t end = (start + max_rows < rv.assets.size()) ? (start + max_rows) : rv.assets.size();
+  rows.reserve(end - start);
+  for (size_t i = start; i < end; i++) {
+    ReleaseAssetTableRow r;
+    r.asset = rv.assets[i].name;
+    r.size = format_bytes_human(rv.assets[i].size);
+    r.selected = (i == active_idx);
+    r.state = r.selected ? "SELECTED" : "AVAILABLE";
+    if (r.selected && out_selected_row) {
+      *out_selected_row = static_cast<int>(rows.size());
+    }
+    rows.push_back(r);
+  }
+  return rows;
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */

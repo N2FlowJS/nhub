@@ -1005,11 +1005,15 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
   if (g_win.release.active) {
     const std::string sha_block = format_release_sha256_block(g_win.release);
     const ReleaseAlertCopy ralert = format_release_alert(g_win.release);
+    const std::vector<ReleaseAssetTableRow> asset_rows = build_release_asset_table_rows(g_win.release, 3U);
     int rel_next_y = y + 112;
     if (ralert.visible) {
       rel_next_y += 60;
     }
-    const int rcard_h = (rel_next_y - y) + (sha_block.empty() ? 0 : 74);
+    if (!sha_block.empty()) {
+      rel_next_y += 72;
+    }
+    const int rcard_h = (rel_next_y - y) + (asset_rows.empty() ? 8 : (32 + static_cast<int>(asset_rows.size()) * 22));
     RECT rcard = {20, y, w - 20, y + rcard_h};
     nui::win32::draw_card(hdc, rcard, p);
     SelectObject(hdc, g_win.theme.font_bold);
@@ -1063,6 +1067,22 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
       std::wstring w_sha = utf8_to_wide(sha_block);
       nui::win32::draw_code_block(
           hdc, sha_rc, L"SHA-256 Verification Digests", w_sha.c_str(), g_win.theme);
+      draw_y += 72;
+    }
+    if (!asset_rows.empty() && w > 140) {
+      const wchar_t *tbl_hdr[3] = {L"RELEASE ASSET", L"SIZE", L"STATE"};
+      RECT h_rc = {36, draw_y, w - 36, draw_y + 22};
+      nui::win32::draw_table_row(hdc, h_rc, tbl_hdr, 3U, g_win.theme, true, false);
+      int row_y = draw_y + 22;
+      for (const auto &ar : asset_rows) {
+        std::wstring wa = utf8_to_wide(ar.asset);
+        std::wstring ws = utf8_to_wide(ar.size);
+        std::wstring wt = utf8_to_wide(ar.state);
+        const wchar_t *cells[3] = {wa.c_str(), ws.c_str(), wt.c_str()};
+        RECT r_rc = {36, row_y, w - 36, row_y + 22};
+        nui::win32::draw_table_row(hdc, r_rc, cells, 3U, g_win.theme, false, ar.selected);
+        row_y += 22;
+      }
     }
   } else {
     const EmptyStateCopy rc_empty = release_empty_state_copy();
@@ -1456,7 +1476,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
       L"NHubStudioWindow",
       L"nhub \x2014 N2FlowJS Hub v" NHUB_VERSION_STR,
       WS_OVERLAPPEDWINDOW,
-      CW_USEDEFAULT, CW_USEDEFAULT, 960, 740,
+      CW_USEDEFAULT, CW_USEDEFAULT, 960, 820,
       nullptr, nullptr, hInst, nullptr);
   if (!hwnd) return 1;
   ShowWindow(hwnd, nShow);
@@ -1497,6 +1517,7 @@ struct GtkHubState {
   GtkWidget *release_kv_slot = nullptr;
   GtkWidget *release_alert_slot = nullptr;
   GtkWidget *release_sha_slot = nullptr;
+  GtkWidget *release_assets_slot = nullptr;
   GtkWidget *release_next_btn = nullptr;
   GtkWidget *release_dl_btn = nullptr;
   GtkWidget *release_sums_btn = nullptr;
@@ -1878,6 +1899,38 @@ void update_gtk_release_card(GtkHubState *st) {
       gtk_box_pack_start(GTK_BOX(st->release_sha_slot), lbl, TRUE, TRUE, 0);
 #endif
       gtk_widget_show_all(st->release_sha_slot);
+    }
+  }
+  if (st->release_assets_slot) {
+    clear_gtk_container(st->release_assets_slot);
+    int sel_row = -1;
+    const std::vector<ReleaseAssetTableRow> asset_rows = build_release_asset_table_rows(st->release, 4U, &sel_row);
+    if (!asset_rows.empty()) {
+#ifdef NHUB_HAS_NUI
+      const char *headers[3] = {"RELEASE ASSET", "SIZE", "STATE"};
+      std::vector<const char *> cell_ptrs(asset_rows.size() * 3U);
+      std::vector<const char *const *> row_ptrs(asset_rows.size());
+      for (size_t i = 0U; i < asset_rows.size(); i++) {
+        cell_ptrs[i * 3U + 0U] = asset_rows[i].asset.c_str();
+        cell_ptrs[i * 3U + 1U] = asset_rows[i].size.c_str();
+        cell_ptrs[i * 3U + 2U] = asset_rows[i].state.c_str();
+        row_ptrs[i] = &cell_ptrs[i * 3U];
+      }
+      gtk_box_pack_start(
+          GTK_BOX(st->release_assets_slot),
+          nui::gtk3::make_table(headers, 3U, row_ptrs.data(), row_ptrs.size(), sel_row),
+          TRUE, TRUE, 0);
+#else
+      GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+      for (const auto &ar : asset_rows) {
+        std::string line = ar.asset + " (" + ar.size + ") [" + ar.state + "]";
+        GtkWidget *lbl = gtk_label_new(line.c_str());
+        gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+        gtk_box_pack_start(GTK_BOX(box), lbl, FALSE, FALSE, 0);
+      }
+      gtk_box_pack_start(GTK_BOX(st->release_assets_slot), box, TRUE, TRUE, 0);
+#endif
+      gtk_widget_show_all(st->release_assets_slot);
     }
   }
   if (st->release_empty_card) {
@@ -2277,6 +2330,8 @@ int main(int argc, char **argv) {
     gtk_box_pack_start(GTK_BOX(st.release_card), st.release_alert_slot, FALSE, FALSE, 2);
     st.release_sha_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_box_pack_start(GTK_BOX(st.release_card), st.release_sha_slot, FALSE, FALSE, 2);
+    st.release_assets_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_box_pack_start(GTK_BOX(st.release_card), st.release_assets_slot, FALSE, FALSE, 2);
     gtk_box_pack_start(GTK_BOX(body), st.release_card, FALSE, FALSE, 0);
     {
       const EmptyStateCopy rc_empty = release_empty_state_copy();
