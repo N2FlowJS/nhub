@@ -586,6 +586,80 @@ inline EmptyStateCopy filtered_apps_empty_state_copy(AppFilterMode mode) {
   return apps_empty_state_copy();
 }
 
+struct ReleaseAlertCopy {
+  bool visible = false;
+  std::string tone = "neutral";
+  std::string title;
+  std::string description;
+};
+
+inline ReleaseAlertCopy format_release_alert(const ReleaseViewState &rv) {
+  ReleaseAlertCopy a;
+  if (!rv.active || rv.status == "none") {
+    return a;
+  }
+  a.visible = true;
+  if (rv.status == "error") {
+    a.tone = "err";
+    a.title = "Release Verification Error";
+    a.description = !rv.error.empty()
+                        ? rv.error
+                        : "Check the release JSON, SHA256SUMS, or target file path and retry.";
+    return a;
+  }
+  if (rv.status == "mismatch") {
+    a.tone = "err";
+    a.title = "SHA-256 Checksum Mismatch";
+    a.description = "Do NOT execute " + (!rv.asset.empty() ? rv.asset : std::string("this artifact")) +
+                    ": computed digest does not match SHA256SUMS.";
+    return a;
+  }
+  if (rv.status == "verified") {
+    a.tone = "ok";
+    a.title = "SHA-256 Verified";
+    if (rv.draft) {
+      a.title += " (Draft Release)";
+    } else if (rv.prerelease) {
+      a.title += " (Prerelease)";
+    }
+    a.description = "Artifact " + (!rv.asset.empty() ? rv.asset : std::string("file")) +
+                    " matches the expected SHA-256 digest.";
+    if (rv.update_checked && rv.update_available && !rv.tag.empty()) {
+      a.description += " Update " + rv.tag + " supersedes " + rv.current_version + ".";
+    } else if (rv.draft || rv.prerelease) {
+      a.description += " Pre-production build; validate before rollout.";
+    }
+    return a;
+  }
+  if (rv.update_checked && rv.update_available && !rv.tag.empty()) {
+    a.tone = "ok";
+    a.title = "Update Available: " + rv.tag;
+    a.description = "Installed " + rv.current_version + " can be updated to " + rv.tag +
+                    ". Verify SHA256SUMS before launching.";
+    return a;
+  }
+  a.tone = "neutral";
+  if (rv.draft) {
+    a.title = "Draft Release Loaded";
+    a.description = "Draft metadata (" + (!rv.tag.empty() ? rv.tag : std::string("untagged")) +
+                    ") is unpublished; verify SHA-256 checksums before use.";
+  } else if (rv.prerelease) {
+    a.title = "Prerelease Build Loaded";
+    a.description = "Pre-production tag (" + (!rv.tag.empty() ? rv.tag : std::string("untagged")) +
+                    ") may change; verify SHA-256 checksums before use.";
+  } else if (rv.status == "expected") {
+    a.title = "Expected SHA-256 Loaded";
+    a.description = "Use Verify File to hash the downloaded artifact and confirm integrity.";
+  } else if (rv.status == "hashed") {
+    a.title = "Local SHA-256 Computed";
+    a.description = "Load SHA256SUMS via Checksums to verify the computed digest.";
+  } else {
+    a.title = "Release Metadata Loaded";
+    a.description = "Load SHA256SUMS or select Verify File to verify the selected artifact.";
+  }
+  return a;
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */

@@ -265,6 +265,51 @@ int main() {
   CHECK(std::string(fi.title) == "No Installed Apps Found");
   CHECK(std::string(fa.title) == apps_empty_state_copy().title);
 
+  /* Release alert banner formatting helpers */
+  CHECK(!format_release_alert(inactive_rv).visible);
+
+  ReleaseViewState err_rv;
+  err_rv.active = true;
+  err_rv.status = "error";
+  err_rv.error = "missing --asset for --release-json";
+  const ReleaseAlertCopy err_al = format_release_alert(err_rv);
+  CHECK(err_al.visible);
+  CHECK(err_al.tone == "err");
+  CHECK(err_al.title == "Release Verification Error");
+  CHECK(err_al.description == "missing --asset for --release-json");
+
+  ReleaseViewState mis_rv;
+  mis_rv.active = true;
+  mis_rv.asset = "nbase-linux.tar.gz";
+  mis_rv.status = "mismatch";
+  const ReleaseAlertCopy mis_al = format_release_alert(mis_rv);
+  CHECK(mis_al.visible);
+  CHECK(mis_al.tone == "err");
+  CHECK(mis_al.title == "SHA-256 Checksum Mismatch");
+  CHECK(mis_al.description.find("nbase-linux.tar.gz") != std::string::npos);
+
+  ReleaseViewState ver_al_rv = rv;
+  ver_al_rv.status = "verified";
+  ver_al_rv.draft = false;
+  ver_al_rv.prerelease = false;
+  ver_al_rv.asset = "nbase-linux.tar.gz";
+  evaluate_release_update(&ver_al_rv, "0.9.0");
+  const ReleaseAlertCopy ver_al = format_release_alert(ver_al_rv);
+  CHECK(ver_al.visible);
+  CHECK(ver_al.tone == "ok");
+  CHECK(ver_al.title == "SHA-256 Verified");
+  CHECK(ver_al.description.find("Update v1.0.0 supersedes 0.9.0") != std::string::npos);
+
+  ReleaseViewState draft_rv = upd_rv;
+  draft_rv.status = "pending";
+  draft_rv.draft = true;
+  draft_rv.update_checked = false;
+  draft_rv.update_available = false;
+  const ReleaseAlertCopy draft_al = format_release_alert(draft_rv);
+  CHECK(draft_al.visible);
+  CHECK(draft_al.tone == "neutral");
+  CHECK(draft_al.title == "Draft Release Loaded");
+
   std::remove(rel_path.c_str());
   std::remove(sums_path.c_str());
   std::remove(win_file.c_str());

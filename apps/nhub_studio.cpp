@@ -555,12 +555,17 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
     std::string esc_url = json_escape(rv->html_url);
     std::string esc_dl = json_escape(rv->download_url);
     std::string esc_sums = json_escape(rv->checksums_url);
+    const ReleaseAlertCopy ralert = format_release_alert(*rv);
+    std::string esc_atone = json_escape(ralert.tone);
+    std::string esc_atitle = json_escape(ralert.title);
+    std::string esc_adesc = json_escape(ralert.description);
     std::printf(
         ",\"release\":{\"tag\":\"%s\",\"current_version\":\"%s\",\"update_checked\":%s,\"update_available\":%s,"
         "\"asset\":\"%s\",\"asset_size\":%llu,"
         "\"draft\":%s,\"prerelease\":%s,\"expected_sha256\":\"%s\","
         "\"actual_sha256\":\"%s\",\"status\":\"%s\",\"tone\":\"%s\",\"html_url\":\"%s\","
-        "\"download_url\":\"%s\",\"checksums_url\":\"%s\",\"assets\":[",
+        "\"download_url\":\"%s\",\"checksums_url\":\"%s\","
+        "\"alert\":{\"visible\":%s,\"tone\":\"%s\",\"title\":\"%s\",\"description\":\"%s\"},\"assets\":[",
         esc_tag.c_str(),
         esc_cur.c_str(),
         rv->update_checked ? "true" : "false",
@@ -575,7 +580,11 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
         esc_tone.c_str(),
         esc_url.c_str(),
         esc_dl.c_str(),
-        esc_sums.c_str());
+        esc_sums.c_str(),
+        ralert.visible ? "true" : "false",
+        esc_atone.c_str(),
+        esc_atitle.c_str(),
+        esc_adesc.c_str());
     for (size_t i = 0U; i < rv->assets.size(); i++) {
       std::string esc_aname = json_escape(rv->assets[i].name);
       std::string esc_adl = json_escape(rv->assets[i].download_url);
@@ -743,8 +752,10 @@ void layout_win_controls(HWND hwnd) {
     MoveWindow(g_win.btn_next_asset, rx, y + 20, 86, 28, TRUE);
   }
   if (g_win.btn_copy_sha256) {
+    const ReleaseAlertCopy ralert = format_release_alert(g_win.release);
+    int sha_top = y + (ralert.visible ? 172 : 112);
     int cw = (w > 160) ? 98 : 74;
-    MoveWindow(g_win.btn_copy_sha256, w - 36 - cw - 6, y + 114, cw, 22, TRUE);
+    MoveWindow(g_win.btn_copy_sha256, w - 36 - cw - 6, sha_top + 2, cw, 22, TRUE);
   }
 }
 
@@ -971,7 +982,12 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
   }
   if (g_win.release.active) {
     const std::string sha_block = format_release_sha256_block(g_win.release);
-    const int rcard_h = sha_block.empty() ? 114 : 188;
+    const ReleaseAlertCopy ralert = format_release_alert(g_win.release);
+    int rel_next_y = y + 112;
+    if (ralert.visible) {
+      rel_next_y += 60;
+    }
+    const int rcard_h = (rel_next_y - y) + (sha_block.empty() ? 0 : 74);
     RECT rcard = {20, y, w - 20, y + rcard_h};
     nui::win32::draw_card(hdc, rcard, p);
     SelectObject(hdc, g_win.theme.font_bold);
@@ -1010,8 +1026,18 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
       std::wstring w_kval = utf8_to_wide(kv_vals[k]);
       nui::win32::draw_kv_item(hdc, kv_rc, kv_keys[k], w_kval.c_str(), g_win.theme);
     }
+    int draw_y = y + 112;
+    if (ralert.visible) {
+      RECT alert_rc = {36, draw_y, w - 36, draw_y + 54};
+      std::wstring w_atitle = utf8_to_wide(ralert.title);
+      std::wstring w_adesc = utf8_to_wide(ralert.description);
+      nui::win32::draw_alert(
+          hdc, alert_rc, w_atitle.c_str(), w_adesc.c_str(), g_win.theme,
+          nui_tone_from_name(ralert.tone.c_str()));
+      draw_y += 60;
+    }
     if (!sha_block.empty()) {
-      RECT sha_rc = {36, y + 112, w - 36, y + 178};
+      RECT sha_rc = {36, draw_y, w - 36, draw_y + 66};
       std::wstring w_sha = utf8_to_wide(sha_block);
       nui::win32::draw_code_block(
           hdc, sha_rc, L"SHA-256 Verification Digests", w_sha.c_str(), g_win.theme);
@@ -1352,7 +1378,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
       L"NHubStudioWindow",
       L"nhub \x2014 N2FlowJS Hub v" NHUB_VERSION_STR,
       WS_OVERLAPPEDWINDOW,
-      CW_USEDEFAULT, CW_USEDEFAULT, 960, 700,
+      CW_USEDEFAULT, CW_USEDEFAULT, 960, 740,
       nullptr, nullptr, hInst, nullptr);
   if (!hwnd) return 1;
   ShowWindow(hwnd, nShow);
@@ -1389,6 +1415,7 @@ struct GtkHubState {
   GtkWidget *release_label = nullptr;
   GtkWidget *release_badge_slot = nullptr;
   GtkWidget *release_kv_slot = nullptr;
+  GtkWidget *release_alert_slot = nullptr;
   GtkWidget *release_sha_slot = nullptr;
   GtkWidget *release_next_btn = nullptr;
   GtkWidget *release_dl_btn = nullptr;
@@ -1459,7 +1486,7 @@ void on_open_release_checksums(GtkButton *, gpointer data) {
   set_gtk_status(st, "Opened SHA256SUMS URL in browser.");
 }
 
-void on_copy_release_sha256(GtkButton *, gpointer data) {
+[[maybe_unused]] void on_copy_release_sha256(GtkButton *, gpointer data) {
   auto *st = static_cast<GtkHubState *>(data);
   if (!st) return;
   const std::string digest = primary_sha256_for_copy(st->release);
@@ -1538,7 +1565,7 @@ void on_filter_changed(GtkComboBox *combo, gpointer data) {
   set_gtk_status(st, std::string("Filter: ") + app_filter_label(st->app_filter) + ".");
 }
 
-void on_show_all_apps(GtkButton *, gpointer data) {
+[[maybe_unused]] void on_show_all_apps(GtkButton *, gpointer data) {
   auto *st = static_cast<GtkHubState *>(data);
   if (!st) return;
   st->app_filter = AppFilterMode::ALL;
@@ -1716,6 +1743,28 @@ void update_gtk_release_card(GtkHubState *st) {
       gtk_box_pack_start(GTK_BOX(st->release_kv_slot), lbl, TRUE, TRUE, 0);
 #endif
       gtk_widget_show_all(st->release_kv_slot);
+    }
+  }
+  if (st->release_alert_slot) {
+    clear_gtk_container(st->release_alert_slot);
+    const ReleaseAlertCopy ralert = format_release_alert(st->release);
+    if (ralert.visible) {
+#ifdef NHUB_HAS_NUI
+      gtk_box_pack_start(
+          GTK_BOX(st->release_alert_slot),
+          nui::gtk3::make_alert(
+              ralert.title.c_str(),
+              ralert.description.c_str(),
+              nui_tone_from_name(ralert.tone.c_str())),
+          TRUE, TRUE, 0);
+#else
+      std::string plain = ralert.title + ": " + ralert.description;
+      GtkWidget *lbl = gtk_label_new(plain.c_str());
+      gtk_label_set_line_wrap(GTK_LABEL(lbl), TRUE);
+      gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+      gtk_box_pack_start(GTK_BOX(st->release_alert_slot), lbl, TRUE, TRUE, 0);
+#endif
+      gtk_widget_show_all(st->release_alert_slot);
     }
   }
   if (st->release_sha_slot) {
@@ -2078,6 +2127,8 @@ int main(int argc, char **argv) {
     gtk_box_pack_start(GTK_BOX(st.release_card), rrow, FALSE, FALSE, 0);
     st.release_kv_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_box_pack_start(GTK_BOX(st.release_card), st.release_kv_slot, FALSE, FALSE, 4);
+    st.release_alert_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_box_pack_start(GTK_BOX(st.release_card), st.release_alert_slot, FALSE, FALSE, 2);
     st.release_sha_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_box_pack_start(GTK_BOX(st.release_card), st.release_sha_slot, FALSE, FALSE, 2);
     gtk_box_pack_start(GTK_BOX(body), st.release_card, FALSE, FALSE, 0);

@@ -205,13 +205,17 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
   string(JSON rv_st ERROR_VARIABLE rv_jerr2 GET "${OUT_RV_OK}" release status)
   string(JSON rv_dl ERROR_VARIABLE rv_jerr3 GET "${OUT_RV_OK}" release download_url)
   string(JSON rv_cs ERROR_VARIABLE rv_jerr4 GET "${OUT_RV_OK}" release checksums_url)
-  if(rv_jerr0 OR rv_jerr1 OR rv_jerr2 OR rv_jerr3 OR rv_jerr4 OR
+  string(JSON rv_al_vis ERROR_VARIABLE rv_jerr5 GET "${OUT_RV_OK}" release alert visible)
+  string(JSON rv_al_tone ERROR_VARIABLE rv_jerr6 GET "${OUT_RV_OK}" release alert tone)
+  string(JSON rv_al_title ERROR_VARIABLE rv_jerr7 GET "${OUT_RV_OK}" release alert title)
+  if(rv_jerr0 OR rv_jerr1 OR rv_jerr2 OR rv_jerr3 OR rv_jerr4 OR rv_jerr5 OR rv_jerr6 OR rv_jerr7 OR
      rv_pct LESS 0 OR rv_pct GREATER 100 OR
      NOT rv_tag STREQUAL "v1.2.3" OR NOT rv_st STREQUAL "verified" OR
      NOT rv_dl STREQUAL "https://github.com/N2FlowJS/nbase/releases/download/v1.2.3/nbase-linux.tar.gz" OR
-     NOT rv_cs STREQUAL "https://github.com/N2FlowJS/nbase/releases/download/v1.2.3/SHA256SUMS.txt")
+     NOT rv_cs STREQUAL "https://github.com/N2FlowJS/nbase/releases/download/v1.2.3/SHA256SUMS.txt" OR
+     NOT rv_al_vis STREQUAL "ON" OR NOT rv_al_tone STREQUAL "ok" OR NOT rv_al_title STREQUAL "SHA-256 Verified")
     file(REMOVE_RECURSE "${RV_DIR}")
-    message(FATAL_ERROR "Invalid release JSON fields: ${rv_jerr1} ${rv_jerr2} ${rv_jerr3} ${rv_jerr4} ${OUT_RV_OK}")
+    message(FATAL_ERROR "Invalid release JSON fields: ${rv_jerr1} ${rv_jerr2} ${rv_jerr3} ${rv_jerr4} ${rv_jerr5} ${OUT_RV_OK}")
   endif()
 endif()
 
@@ -231,6 +235,14 @@ execute_process(
 file(REMOVE_RECURSE "${RV_DIR}")
 if(NOT RC_RV_BAD EQUAL 0 OR NOT OUT_RV_BAD MATCHES "\"status\":\"mismatch\"")
   message(FATAL_ERROR "Expected status=mismatch for tampered file (${RC_RV_BAD}): ${OUT_RV_BAD} ${ERR_RV_BAD}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON mis_al_vis GET "${OUT_RV_BAD}" release alert visible)
+  string(JSON mis_al_tone GET "${OUT_RV_BAD}" release alert tone)
+  string(JSON mis_al_title GET "${OUT_RV_BAD}" release alert title)
+  if(NOT mis_al_vis STREQUAL "ON" OR NOT mis_al_tone STREQUAL "err" OR NOT mis_al_title STREQUAL "SHA-256 Checksum Mismatch")
+    message(FATAL_ERROR "Unexpected mismatch alert JSON: ${OUT_RV_BAD}")
+  endif()
 endif()
 
 # Draft + prerelease flags, --verify-file without checksums (status=hashed), and error branches
@@ -275,6 +287,13 @@ execute_process(
 file(REMOVE "${RV_PRE_JSON}")
 if(NOT RC_RERR EQUAL 0 OR NOT OUT_RERR MATCHES "\"status\":\"error\"" OR NOT OUT_RERR MATCHES "missing --asset for --release-json")
   message(FATAL_ERROR "Expected release error JSON (${RC_RERR}): ${OUT_RERR}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON err_al_tone GET "${OUT_RERR}" release alert tone)
+  string(JSON err_al_title GET "${OUT_RERR}" release alert title)
+  if(NOT err_al_tone STREQUAL "err" OR NOT err_al_title STREQUAL "Release Verification Error")
+    message(FATAL_ERROR "Unexpected error alert JSON: ${OUT_RERR}")
+  endif()
 endif()
 
 execute_process(
