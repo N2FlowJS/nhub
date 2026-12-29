@@ -395,6 +395,16 @@ int main() {
     CHECK(w2[0].asset == "asset-2.zip" && w2[2].asset == "asset-4.zip" && w2[2].selected);
   }
 
+  /* Shared Studio section copy strings */
+  {
+    const HubSectionCopy sec = hub_section_copy();
+    CHECK(sec.coverage_label && std::string(sec.coverage_label) == "Ecosystem Install Coverage");
+    CHECK(sec.search_placeholder && std::string(sec.search_placeholder) == "Search apps...");
+    CHECK(sec.filter_label && std::string(sec.filter_label) == "Filter:");
+    CHECK(sec.release_divider && std::string(sec.release_divider) == "RELEASE VERIFICATION");
+    CHECK(sec.release_card_title && std::string(sec.release_card_title) == "Release & Checksum Verification");
+  }
+
   std::remove(valid_reg.c_str());
   std::remove(bad_reg.c_str());
   std::remove(rel_path.c_str());

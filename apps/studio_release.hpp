@@ -823,6 +823,23 @@ inline std::vector<ReleaseAssetTableRow> build_release_asset_table_rows(
   return rows;
 }
 
+struct HubSectionCopy {
+  const char *coverage_label;
+  const char *search_placeholder;
+  const char *filter_label;
+  const char *release_divider;
+  const char *release_card_title;
+};
+
+inline HubSectionCopy hub_section_copy() {
+  return {
+      "Ecosystem Install Coverage",
+      "Search apps...",
+      "Filter:",
+      "RELEASE VERIFICATION",
+      "Release & Checksum Verification"};
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */

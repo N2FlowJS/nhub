@@ -750,10 +750,10 @@ void layout_win_controls(HWND hwnd) {
     MoveWindow(g_win.btn_theme, w - 94, 22, 74, 26, TRUE);
   }
   if (g_win.edt_search) {
-    MoveWindow(g_win.edt_search, (w > 370) ? (w - 346) : 20, 154, 168, 24, TRUE);
+    MoveWindow(g_win.edt_search, (w > 370) ? (w - 354) : 28, 154, 168, 24, TRUE);
   }
   if (g_win.cmb_app_filter) {
-    MoveWindow(g_win.cmb_app_filter, (w > 200) ? (w - 168) : 20, 154, 148, 120, TRUE);
+    MoveWindow(g_win.cmb_app_filter, (w > 200) ? (w - 178) : 28, 154, 148, 120, TRUE);
   }
   int y = 192;
   int visible_count = 0;
@@ -773,6 +773,7 @@ void layout_win_controls(HWND hwnd) {
   if (visible_count == 0) {
     y += 116;
   }
+  y += 20;
   int rx = w - 36;
   if (g_win.btn_open_release) {
     rx -= 110;
@@ -866,6 +867,7 @@ void rebuild_release_buttons(HWND hwnd) {
     g_win.btn_releases.push_back(b);
     y += 116;
   }
+  y += 20;
   if (g_win.release.active) {
     int rx = w - 36;
     if (!g_win.release.html_url.empty()) {
@@ -938,7 +940,9 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     DrawTextA(hdc, kpi_vals[k].c_str(), -1, &vrc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
   }
 
-  RECT prog_rc = {20, 152, (w > 380) ? (w - 360) : (w - 20), 180};
+  RECT tb_rc = {20, 148, w - 20, 184};
+  nui::win32::draw_toolbar(hdc, tb_rc, g_win.theme);
+  RECT prog_rc = {30, 152, (w > 390) ? (w - 366) : (w - 30), 180};
   nui::win32::draw_progress_bar(
       hdc, prog_rc, L"Ecosystem Install Coverage",
       compute_install_percent(g_win.snap.total_installed, g_win.snap.total_bins),
@@ -1002,6 +1006,13 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
       y += 116;
     }
   }
+  {
+    const HubSectionCopy sec = hub_section_copy();
+    std::wstring wdiv = utf8_to_wide(sec.release_divider);
+    RECT div_rc = {20, y - 2, w - 20, y + 16};
+    nui::win32::draw_divider(hdc, div_rc, g_win.theme, wdiv.c_str());
+  }
+  y += 20;
   if (g_win.release.active) {
     const std::string sha_block = format_release_sha256_block(g_win.release);
     const ReleaseAlertCopy ralert = format_release_alert(g_win.release);
@@ -1476,7 +1487,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
       L"NHubStudioWindow",
       L"nhub \x2014 N2FlowJS Hub v" NHUB_VERSION_STR,
       WS_OVERLAPPEDWINDOW,
-      CW_USEDEFAULT, CW_USEDEFAULT, 960, 820,
+      CW_USEDEFAULT, CW_USEDEFAULT, 960, 840,
       nullptr, nullptr, hInst, nullptr);
   if (!hwnd) return 1;
   ShowWindow(hwnd, nShow);
@@ -2240,17 +2251,15 @@ int main(int argc, char **argv) {
   gtk_box_pack_start(GTK_BOX(body), kpi_row, FALSE, FALSE, 0);
 
   {
-    GtkWidget *cov_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-#ifdef NHUB_HAS_NUI
-    gtk_box_pack_start(
-        GTK_BOX(cov_row),
-        nui::gtk3::make_progress_bar("Ecosystem Install Coverage", 0.0, &st.install_prog_bar, &st.install_prog_val),
-        TRUE, TRUE, 0);
-#endif
+    const HubSectionCopy sec = hub_section_copy();
+    GtkWidget *cov_right = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     static const char *const kFilterLabels[3] = {"All Apps", "Installed Only", "Running Only"};
 #ifdef NHUB_HAS_NUI
+    GtkWidget *cov_left = nui::gtk3::make_progress_bar(
+        sec.coverage_label, 0.0, &st.install_prog_bar, &st.install_prog_val);
     st.filter_combo = nui::gtk3::make_select(kFilterLabels, 3U, 0);
 #else
+    GtkWidget *cov_left = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     st.filter_combo = gtk_combo_box_text_new();
     for (size_t fi = 0U; fi < 3U; fi++) {
       gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(st.filter_combo), kFilterLabels[fi]);
@@ -2258,24 +2267,31 @@ int main(int argc, char **argv) {
     gtk_combo_box_set_active(GTK_COMBO_BOX(st.filter_combo), 0);
 #endif
     g_signal_connect(st.filter_combo, "changed", G_CALLBACK(on_filter_changed), &st);
-    GtkWidget *flt_lbl = gtk_label_new("Filter:");
+    GtkWidget *flt_lbl = gtk_label_new(sec.filter_label);
 #ifdef NHUB_HAS_NUI
     gtk_style_context_add_class(gtk_widget_get_style_context(flt_lbl), "nui-label");
 #endif
-    gtk_box_pack_end(GTK_BOX(cov_row), st.filter_combo, FALSE, FALSE, 0);
-    gtk_box_pack_end(GTK_BOX(cov_row), flt_lbl, FALSE, FALSE, 0);
 #ifdef NHUB_HAS_NUI
-    st.search_entry = nui::gtk3::make_input("Search apps...", st.search_query.c_str());
+    st.search_entry = nui::gtk3::make_input(sec.search_placeholder, st.search_query.c_str());
 #else
     st.search_entry = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(st.search_entry), "Search apps...");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(st.search_entry), sec.search_placeholder);
     if (!st.search_query.empty()) {
       gtk_entry_set_text(GTK_ENTRY(st.search_entry), st.search_query.c_str());
     }
 #endif
     gtk_widget_set_size_request(st.search_entry, 180, -1);
     g_signal_connect(st.search_entry, "changed", G_CALLBACK(on_search_changed), &st);
-    gtk_box_pack_end(GTK_BOX(cov_row), st.search_entry, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(cov_right), st.search_entry, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(cov_right), flt_lbl, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(cov_right), st.filter_combo, FALSE, FALSE, 0);
+#ifdef NHUB_HAS_NUI
+    GtkWidget *cov_row = nui::gtk3::make_toolbar(cov_left, cov_right);
+#else
+    GtkWidget *cov_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_box_pack_start(GTK_BOX(cov_row), cov_left, TRUE, TRUE, 0);
+    gtk_box_pack_end(GTK_BOX(cov_row), cov_right, FALSE, FALSE, 0);
+#endif
     gtk_box_pack_start(GTK_BOX(body), cov_row, FALSE, FALSE, 0);
   }
 
@@ -2284,7 +2300,11 @@ int main(int argc, char **argv) {
 
   populate_apps(&st);
   {
-    std::string rtitle = "Release & Checksum Verification";
+    const HubSectionCopy sec = hub_section_copy();
+#ifdef NHUB_HAS_NUI
+    gtk_box_pack_start(GTK_BOX(body), nui::gtk3::make_divider(sec.release_divider), FALSE, FALSE, 2);
+#endif
+    std::string rtitle = sec.release_card_title;
 #ifdef NHUB_HAS_NUI
     st.release_card = nui::gtk3::make_card(rtitle.c_str());
 #else
