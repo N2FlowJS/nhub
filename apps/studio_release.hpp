@@ -434,6 +434,9 @@ inline std::string format_release_summary(const ReleaseViewState &rv) {
     if (rv.asset_size > 0U) {
       out += " (" + std::to_string(rv.asset_size) + " B)";
     }
+    if (rv.file_size > 0U && rv.asset_size > 0U && rv.file_size != rv.asset_size) {
+      out += " [disk: " + std::to_string(rv.file_size) + " B != " + std::to_string(rv.asset_size) + " B]";
+    }
   }
   if (!rv.expected_sha256.empty()) {
     if (!out.empty()) out += "  ";

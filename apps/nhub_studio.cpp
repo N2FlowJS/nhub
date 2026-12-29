@@ -1056,10 +1056,12 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     const ReleaseKvFields rkv = format_release_kv_fields(g_win.release);
     const int kv_inner = (w > 88) ? (w - 72) : 280;
     const int kv_gap = 8;
-    const int kv_w = (kv_inner - 3 * kv_gap) / 4;
-    const wchar_t *kv_keys[4] = {L"RELEASE TAG", L"ASSET SIZE", L"VERSION CHECK", L"SHA-256 DIGEST"};
-    const std::string kv_vals[4] = {rkv.tag, rkv.asset_size, rkv.update, rkv.sha256_preview};
-    for (int k = 0; k < 4; k++) {
+    const int kv_w = (kv_inner - 4 * kv_gap) / 5;
+    const wchar_t *kv_keys[5] = {
+        L"RELEASE TAG", L"ASSET SIZE", L"DISK SIZE", L"VERSION CHECK", L"SHA-256 DIGEST"};
+    const std::string kv_vals[5] = {
+        rkv.tag, rkv.asset_size, rkv.disk_size, rkv.update, rkv.sha256_preview};
+    for (int k = 0; k < 5; k++) {
       int kx = 36 + k * (kv_w + kv_gap);
       RECT kv_rc = {kx, y + 64, kx + kv_w, y + 106};
       std::wstring w_kval = utf8_to_wide(kv_vals[k]);
@@ -1857,14 +1859,17 @@ void update_gtk_release_card(GtkHubState *st) {
     if (st->release.active) {
       const ReleaseKvFields rkv = format_release_kv_fields(st->release);
 #ifdef NHUB_HAS_NUI
-      const nui::gtk3::KvEntry entries[4] = {
+      const nui::gtk3::KvEntry entries[5] = {
           {"RELEASE TAG", rkv.tag.c_str()},
           {"ASSET SIZE", rkv.asset_size.c_str()},
+          {"DISK SIZE", rkv.disk_size.c_str()},
           {"VERSION CHECK", rkv.update.c_str()},
           {"SHA-256 DIGEST", rkv.sha256_preview.c_str()}};
-      gtk_box_pack_start(GTK_BOX(st->release_kv_slot), nui::gtk3::make_kv_grid(entries, 4U, 4), TRUE, TRUE, 0);
+      gtk_box_pack_start(GTK_BOX(st->release_kv_slot), nui::gtk3::make_kv_grid(entries, 5U, 5), TRUE, TRUE, 0);
 #else
-      std::string plain = "tag=" + rkv.tag + "  size=" + rkv.asset_size + "  ver=" + rkv.update + "  sha=" + rkv.sha256_preview;
+      std::string plain = "tag=" + rkv.tag + "  size=" + rkv.asset_size +
+                          "  disk=" + rkv.disk_size + "  ver=" + rkv.update +
+                          "  sha=" + rkv.sha256_preview;
       GtkWidget *lbl = gtk_label_new(plain.c_str());
       gtk_widget_set_halign(lbl, GTK_ALIGN_START);
       gtk_box_pack_start(GTK_BOX(st->release_kv_slot), lbl, TRUE, TRUE, 0);

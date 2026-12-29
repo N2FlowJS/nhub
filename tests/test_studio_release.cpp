@@ -415,11 +415,15 @@ int main() {
     const ReleaseKvFields skv = format_release_kv_fields(s_rv);
     CHECK(skv.asset_size == "2.0 KiB (2048 B)");
     CHECK(skv.disk_size == "11 B (!)");
+    const std::string ssum = format_release_summary(s_rv);
+    CHECK(ssum.find("[disk: 11 B != 2048 B]") != std::string::npos);
+    CHECK(format_release_tooltip(ssum, s_rv).find("Disk file size: 11 B") != std::string::npos);
     const ReleaseAlertCopy sal = format_release_alert(s_rv);
     CHECK(sal.visible && sal.tone == "err" && sal.title == "Downloaded Size Mismatch");
 
     s_rv.asset_size = 11U;
     CHECK(release_size_matches(s_rv));
+    CHECK(format_release_summary(s_rv).find("[disk:") == std::string::npos);
     const ReleaseKvFields mkv = format_release_kv_fields(s_rv);
     CHECK(mkv.asset_size == "11 B" && mkv.disk_size == "11 B");
   }
