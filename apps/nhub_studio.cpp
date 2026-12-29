@@ -515,12 +515,13 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
     std::string esc_daemon = json_escape(a.daemon_bin);
     std::string esc_rdir = json_escape(a.resolved_bin_dir);
     std::string esc_detail = json_escape(format_app_detail(a));
+    const int app_pct = compute_install_percent_int(a.installed_bins, a.target_bins);
     std::printf(
         "%s{\"id\":\"%s\",\"repo\":\"%s\",\"port\":%u,\"port_open\":%s,"
         "\"studio_bin\":\"%s\",\"studio_ready\":%s,"
         "\"daemon_bin\":\"%s\",\"daemon_ready\":%s,"
         "\"resolved_bin_dir\":\"%s\",\"detail\":\"%s\","
-        "\"installed_bins\":%llu,\"target_bins\":%llu,\"missing_bins\":%llu,\"installed\":",
+        "\"installed_bins\":%llu,\"target_bins\":%llu,\"install_percent\":%d,\"missing_bins\":%llu,\"installed\":",
         i == 0U ? "" : ",",
         esc_id.c_str(),
         esc_repo.c_str(),
@@ -534,6 +535,7 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
         esc_detail.c_str(),
         static_cast<unsigned long long>(a.installed_bins),
         static_cast<unsigned long long>(a.target_bins),
+        app_pct,
         static_cast<unsigned long long>(a.missing_names.size()));
     print_json_str_array(a.installed_names);
     std::printf(",\"missing\":");
@@ -685,7 +687,7 @@ void layout_win_controls(HWND hwnd) {
     if (i < g_win.btn_daemons.size() && g_win.btn_daemons[i]) {
       MoveWindow(g_win.btn_daemons[i], w - (has_launch ? 298 : 208), y + 24, 74, 28, TRUE);
     }
-    y += 92;
+    y += 116;
   }
   int rx = w - 36;
   if (g_win.btn_open_release) {
@@ -766,7 +768,7 @@ void rebuild_release_buttons(HWND hwnd) {
                            reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_BASE + static_cast<int>(i))),
                            nullptr, nullptr);
     g_win.btn_releases.push_back(b);
-    y += 92;
+    y += 116;
   }
   if (g_win.release.active) {
     int rx = w - 36;
@@ -860,7 +862,7 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
 
   int y = 192;
   for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
-    RECT card = {20, y, w - 20, y + 76};
+    RECT card = {20, y, w - 20, y + 102};
     nui::win32::draw_card(hdc, card, p);
     const bool has_launch = !g_win.snap.apps[i].studio_path.empty();
     const bool has_start = (!g_win.snap.apps[i].daemon_path.empty() && !g_win.snap.apps[i].port_open);
@@ -874,14 +876,23 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
                         "  [installed " +
                         std::to_string(g_win.snap.apps[i].installed_bins) + "/" +
                         std::to_string(g_win.snap.apps[i].target_bins) + "]";
-    RECT l1rc = {36, y + 12, dright, y + 36};
+    RECT l1rc = {36, y + 10, dright, y + 32};
     DrawTextA(hdc, line1.c_str(), -1, &l1rc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     SelectObject(hdc, g_win.theme.font_ui);
     SetTextColor(hdc, p.text);
     std::string detail = format_app_detail(g_win.snap.apps[i]);
-    RECT drc = {36, y + 38, dright, y + 66};
+    RECT drc = {36, y + 34, dright, y + 58};
     DrawTextA(hdc, detail.c_str(), -1, &drc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-    y += 92;
+    wchar_t w_plbl[64] = {0};
+    std::swprintf(w_plbl, sizeof(w_plbl) / sizeof(w_plbl[0]), L"Installed Bins (%llu/%llu)",
+                  static_cast<unsigned long long>(g_win.snap.apps[i].installed_bins),
+                  static_cast<unsigned long long>(g_win.snap.apps[i].target_bins));
+    RECT aprog = {36, y + 66, w - 36, y + 94};
+    nui::win32::draw_progress_bar(
+        hdc, aprog, w_plbl,
+        compute_install_percent(g_win.snap.apps[i].installed_bins, g_win.snap.apps[i].target_bins),
+        g_win.theme);
+    y += 116;
   }
   if (g_win.release.active) {
     RECT rcard = {20, y, w - 20, y + 68};
@@ -1391,6 +1402,16 @@ void populate_apps(GtkHubState *st) {
     }
 
     gtk_box_pack_start(GTK_BOX(card), row, FALSE, FALSE, 0);
+#ifdef NHUB_HAS_NUI
+    std::string app_prog_lbl = "Installed (" + std::to_string(app.installed_bins) + "/" +
+                               std::to_string(app.target_bins) + ")";
+    gtk_box_pack_start(
+        GTK_BOX(card),
+        nui::gtk3::make_progress_bar(
+            app_prog_lbl.c_str(),
+            compute_install_percent(app.installed_bins, app.target_bins)),
+        FALSE, FALSE, 0);
+#endif
     gtk_box_pack_start(GTK_BOX(st->apps_box), card, FALSE, FALSE, 0);
   }
   gtk_widget_show_all(st->apps_box);

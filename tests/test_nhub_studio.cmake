@@ -332,8 +332,8 @@ else()
   )
 endif()
 file(REMOVE_RECURSE "${INST_DIR}")
-if(NOT RC_INST EQUAL 0 OR NOT OUT_INST MATCHES "share/nhub/apps\\.json" OR NOT OUT_INST MATCHES "\"total_installed\":2")
-  message(FATAL_ERROR "Expected installed share/nhub/apps.json and bin_dir discovery (${RC_INST}): ${OUT_INST} ${ERR_INST}")
+if(NOT RC_INST EQUAL 0 OR NOT OUT_INST MATCHES "share/nhub/apps\\.json" OR NOT OUT_INST MATCHES "\"total_installed\":2" OR NOT OUT_INST MATCHES "\"install_percent\":[1-9][0-9]*")
+  message(FATAL_ERROR "Expected installed share/nhub/apps.json, bin_dir discovery, and per-app install_percent (${RC_INST}): ${OUT_INST} ${ERR_INST}")
 endif()
 
 # Missing file error branches for --release-json, --checksums, and --verify-file
@@ -706,5 +706,32 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
      NOT as_sz EQUAL 0 OR
      NOT as_alen EQUAL 0)
     message(FATAL_ERROR "Unexpected --auto-asset JSON (${OUT_AP} / ${OUT_AF} / ${OUT_AS})")
+  endif()
+endif()
+
+# Verify --current-version handles SemVer prerelease and build metadata
+set(META_VER_JSON "${CMAKE_CURRENT_BINARY_DIR}/nhub_studio_semver_meta.json")
+file(WRITE "${META_VER_JSON}" "{\"tag_name\":\"v3.1.0\",\"draft\":false,\"prerelease\":false,\"html_url\":\"https://github.com/N2FlowJS/nbase/releases/tag/v3.1.0\",\"assets\":[{\"name\":\"nbase-v3.1.0-linux-x64.tar.gz\",\"size\":2048,\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v3.1.0/nbase-v3.1.0-linux-x64.tar.gz\"}]}")
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --release-json "${META_VER_JSON}" --auto-asset --current-version 3.1.0-rc.1 --dump-status
+  RESULT_VARIABLE RC_PREREAL
+  OUTPUT_VARIABLE OUT_PREREAL
+)
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --release-json "${META_VER_JSON}" --auto-asset --current-version 3.1.0+build.5 --dump-status
+  RESULT_VARIABLE RC_BUILDMETA
+  OUTPUT_VARIABLE OUT_BUILDMETA
+)
+file(REMOVE "${META_VER_JSON}")
+if(NOT RC_PREREAL EQUAL 0 OR NOT RC_BUILDMETA EQUAL 0)
+  message(FATAL_ERROR "SemVer prerelease/build-metadata check failed (${RC_PREREAL}/${RC_BUILDMETA})")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON pr_uc GET "${OUT_PREREAL}" release update_checked)
+  string(JSON pr_ua GET "${OUT_PREREAL}" release update_available)
+  string(JSON bm_uc GET "${OUT_BUILDMETA}" release update_checked)
+  string(JSON bm_ua GET "${OUT_BUILDMETA}" release update_available)
+  if(NOT pr_uc STREQUAL "ON" OR NOT pr_ua STREQUAL "ON" OR NOT bm_uc STREQUAL "ON" OR NOT bm_ua STREQUAL "OFF")
+    message(FATAL_ERROR "Unexpected prerelease/build-metadata SemVer result: ${OUT_PREREAL} / ${OUT_BUILDMETA}")
   endif()
 endif()
