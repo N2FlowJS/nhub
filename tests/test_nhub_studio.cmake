@@ -602,11 +602,35 @@ file(WRITE "${AUTO_JSON_SUMS_ONLY}"
   "{\"name\":\"SHA256SUMS.txt\",\"size\":64,\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v3.1.2/SHA256SUMS.txt\"}"
   "]}\n")
 execute_process(
-  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --release-json "${AUTO_JSON_PLAT}" --auto-asset --dump-status
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --release-json "${AUTO_JSON_PLAT}" --auto-asset --current-version 3.0.0 --dump-status
   RESULT_VARIABLE RC_AP
   OUTPUT_VARIABLE OUT_AP
   ERROR_VARIABLE ERR_AP
 )
+execute_process(
+  COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --release-json "${AUTO_JSON_PLAT}" --auto-asset --current-version 3.1.0 --dump-status
+  RESULT_VARIABLE RC_AP_CUR
+  OUTPUT_VARIABLE OUT_AP_CUR
+  ERROR_VARIABLE ERR_AP_CUR
+)
+foreach(bad_cur "not-semver" "")
+  execute_process(
+    COMMAND "${PROG}" --current-version "${bad_cur}"
+    RESULT_VARIABLE RC_BCV
+    ERROR_VARIABLE ERR_BCV
+  )
+  if(RC_BCV EQUAL 0 OR NOT ERR_BCV MATCHES "Invalid --current-version")
+    message(FATAL_ERROR "Expected Invalid --current-version for '${bad_cur}': ${RC_BCV} ${ERR_BCV}")
+  endif()
+endforeach()
+execute_process(
+  COMMAND "${PROG}" --current-version
+  RESULT_VARIABLE RC_MCV
+  ERROR_VARIABLE ERR_MCV
+)
+if(RC_MCV EQUAL 0 OR NOT ERR_MCV MATCHES "Missing value for --current-version")
+  message(FATAL_ERROR "Expected Missing value for --current-version: ${RC_MCV} ${ERR_MCV}")
+endif()
 execute_process(
   COMMAND "${PROG}" "${SRC_DIR}/registry/apps.json" --release-json "${AUTO_JSON_FALL}" --auto-asset --dump-status
   RESULT_VARIABLE RC_AF
@@ -620,11 +644,16 @@ execute_process(
   ERROR_VARIABLE ERR_AS
 )
 file(REMOVE_RECURSE "${AUTO_DIR}")
-if(NOT RC_AP EQUAL 0 OR NOT RC_AF EQUAL 0 OR NOT RC_AS EQUAL 0)
-  message(FATAL_ERROR "nhub-studio --auto-asset check failed (${RC_AP}/${RC_AF}/${RC_AS}): ${ERR_AP} ${ERR_AF} ${ERR_AS}")
+if(NOT RC_AP EQUAL 0 OR NOT RC_AP_CUR EQUAL 0 OR NOT RC_AF EQUAL 0 OR NOT RC_AS EQUAL 0)
+  message(FATAL_ERROR "nhub-studio --auto-asset check failed (${RC_AP}/${RC_AP_CUR}/${RC_AF}/${RC_AS}): ${ERR_AP} ${ERR_AP_CUR} ${ERR_AF} ${ERR_AS}")
 endif()
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
   string(JSON ap_as GET "${OUT_AP}" release asset)
+  string(JSON ap_cv GET "${OUT_AP}" release current_version)
+  string(JSON ap_uc GET "${OUT_AP}" release update_checked)
+  string(JSON ap_ua GET "${OUT_AP}" release update_available)
+  string(JSON cur_uc GET "${OUT_AP_CUR}" release update_checked)
+  string(JSON cur_ua GET "${OUT_AP_CUR}" release update_available)
   string(JSON ap_dl GET "${OUT_AP}" release download_url)
   string(JSON ap_cs GET "${OUT_AP}" release checksums_url)
   string(JSON ap_st GET "${OUT_AP}" release status)
@@ -634,6 +663,8 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
   string(JSON ap_a1 GET "${OUT_AP}" release assets 1 name)
   string(JSON ap_a1_dl GET "${OUT_AP}" release assets 1 download_url)
   string(JSON af_as GET "${OUT_AF}" release asset)
+  string(JSON af_uc GET "${OUT_AF}" release update_checked)
+  string(JSON af_ua GET "${OUT_AF}" release update_available)
   string(JSON af_st GET "${OUT_AF}" release status)
   string(JSON af_alen LENGTH "${OUT_AF}" release assets)
   string(JSON as_st GET "${OUT_AS}" release status)
@@ -648,6 +679,13 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
     set(EXPECT_AP_ASSET "nbase-v3.1.0-linux-x64.tar.gz")
   endif()
   if(NOT ap_as STREQUAL "${EXPECT_AP_ASSET}" OR
+     NOT ap_cv STREQUAL "3.0.0" OR
+     NOT ap_uc STREQUAL "ON" OR
+     NOT ap_ua STREQUAL "ON" OR
+     NOT cur_uc STREQUAL "ON" OR
+     NOT cur_ua STREQUAL "OFF" OR
+     NOT af_uc STREQUAL "OFF" OR
+     NOT af_ua STREQUAL "OFF" OR
      NOT ap_dl STREQUAL "https://github.com/N2FlowJS/nbase/releases/download/v3.1.0/${EXPECT_AP_ASSET}" OR
      NOT ap_cs STREQUAL "https://github.com/N2FlowJS/nbase/releases/download/v3.1.0/SHA256SUMS.txt" OR
      NOT ap_st STREQUAL "pending" OR

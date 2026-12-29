@@ -241,6 +241,7 @@ struct HubCliOptions {
   std::string registry_path = "registry/apps.json";
   std::string bin_dir = ".";
   std::string release_json_path;
+  std::string current_version;
   std::string asset_name;
   std::string checksums_path;
   std::string verify_file_path;
@@ -254,6 +255,7 @@ struct HubCliOptions {
 
 ReleaseViewState load_release_view(const HubCliOptions &opts) {
   ReleaseViewState rv;
+  rv.current_version = opts.current_version;
   if (opts.release_json_path.empty() && opts.checksums_path.empty() && opts.verify_file_path.empty()) {
     return rv;
   }
@@ -333,6 +335,17 @@ bool parse_hub_args(int argc, char **argv, HubCliOptions *opts) {
         return false;
       }
       opts->release_json_path = val;
+    } else if (std::strcmp(arg, "--current-version") == 0) {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "Missing value for --current-version\n");
+        return false;
+      }
+      const char *val = argv[++i];
+      if (!nhub_semver_is_valid(val)) {
+        std::fprintf(stderr, "Invalid --current-version semver: %s\n", val);
+        return false;
+      }
+      opts->current_version = val;
     } else if (std::strcmp(arg, "--asset") == 0) {
       if (i + 1 >= argc) {
         std::fprintf(stderr, "Missing value for --asset\n");
@@ -395,7 +408,7 @@ void print_studio_usage(const char *prog) {
   std::printf(
       "nhub-studio v%s\n"
       "Usage: %s [apps.json | --registry <apps.json>] [--bin-dir <dir>] [--dump-status]\n"
-      "          [--release-json <file>] [--asset <name> | --auto-asset] [--checksums <SHA256SUMS>] [--verify-file <file>]\n",
+      "          [--release-json <file>] [--current-version <semver>] [--asset <name> | --auto-asset] [--checksums <SHA256SUMS>] [--verify-file <file>]\n",
       NHUB_VERSION_STR, prog ? prog : "nhub-studio");
 }
 
@@ -528,6 +541,7 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
   std::printf("]");
   if (rv && rv->active) {
     std::string esc_tag = json_escape(rv->tag);
+    std::string esc_cur = json_escape(rv->current_version);
     std::string esc_asset = json_escape(rv->asset);
     std::string esc_status = json_escape(rv->status);
     std::string esc_exp = json_escape(rv->expected_sha256);
@@ -537,11 +551,15 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
     std::string esc_dl = json_escape(rv->download_url);
     std::string esc_sums = json_escape(rv->checksums_url);
     std::printf(
-        ",\"release\":{\"tag\":\"%s\",\"asset\":\"%s\",\"asset_size\":%llu,"
+        ",\"release\":{\"tag\":\"%s\",\"current_version\":\"%s\",\"update_checked\":%s,\"update_available\":%s,"
+        "\"asset\":\"%s\",\"asset_size\":%llu,"
         "\"draft\":%s,\"prerelease\":%s,\"expected_sha256\":\"%s\","
         "\"actual_sha256\":\"%s\",\"status\":\"%s\",\"html_url\":\"%s\","
         "\"download_url\":\"%s\",\"checksums_url\":\"%s\",\"assets\":[",
         esc_tag.c_str(),
+        esc_cur.c_str(),
+        rv->update_checked ? "true" : "false",
+        rv->update_available ? "true" : "false",
         esc_asset.c_str(),
         static_cast<unsigned long long>(rv->asset_size),
         rv->draft ? "true" : "false",

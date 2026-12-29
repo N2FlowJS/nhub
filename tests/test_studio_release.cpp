@@ -130,6 +130,33 @@ int main() {
   CHECK(!cycle_next_release_asset(nullptr, ""));
   CHECK(!select_release_asset(&rv, "missing.tar.gz", ""));
 
+  /* SemVer update checks against parsed release tag v1.0.0. */
+  ReleaseViewState upd_rv;
+  upd_rv.current_version = "0.9.0";
+  CHECK(load_release_json_into_release_state(rel_path, "", true, &upd_rv));
+  CHECK(upd_rv.update_checked);
+  CHECK(upd_rv.update_available);
+  std::string upd_sum = format_release_summary(upd_rv);
+  CHECK(upd_sum.find("[UPDATE vs 0.9.0]") != std::string::npos);
+  CHECK(format_release_tooltip(upd_sum, upd_rv).find("(update available)") != std::string::npos);
+
+  evaluate_release_update(&upd_rv, "1.0.0-rc.1");
+  CHECK(upd_rv.update_checked);
+  CHECK(upd_rv.update_available);
+
+  evaluate_release_update(&upd_rv, "1.0.0");
+  CHECK(upd_rv.update_checked);
+  CHECK(!upd_rv.update_available);
+  CHECK(format_release_summary(upd_rv).find("[up-to-date vs 1.0.0]") != std::string::npos);
+
+  evaluate_release_update(&upd_rv, "not-a-semver");
+  CHECK(!upd_rv.update_checked);
+  CHECK(!upd_rv.update_available);
+
+  clear_parsed_release_metadata(&upd_rv);
+  CHECK(!upd_rv.update_checked);
+  CHECK(!upd_rv.update_available);
+
   std::remove(rel_path.c_str());
   std::remove(sums_path.c_str());
   std::remove(win_file.c_str());

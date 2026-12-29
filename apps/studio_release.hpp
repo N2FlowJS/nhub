@@ -5,6 +5,7 @@
 #include "../src/app_probe.h"
 extern "C" {
 #include "../src/release_internal.h"
+#include "../src/semver_internal.h"
 }
 
 #include <cctype>
@@ -27,8 +28,11 @@ struct ReleaseViewState {
   bool parsed = false;
   bool draft = false;
   bool prerelease = false;
+  bool update_checked = false;
+  bool update_available = false;
   uint64_t asset_size = 0U;
   std::string tag;
+  std::string current_version;
   std::string asset;
   std::string html_url;
   std::string download_url;
@@ -108,7 +112,21 @@ inline void clear_parsed_release_metadata(ReleaseViewState *rv) {
   rv->asset_size = 0U;
   rv->draft = false;
   rv->prerelease = false;
+  rv->update_checked = false;
+  rv->update_available = false;
   rv->assets.clear();
+}
+
+inline void evaluate_release_update(ReleaseViewState *rv, const std::string &current_ver) {
+  if (!rv) return;
+  rv->current_version = current_ver;
+  rv->update_checked = false;
+  rv->update_available = false;
+  if (!rv->parsed || rv->tag.empty() || rv->current_version.empty()) return;
+  if (nhub_semver_is_valid(rv->current_version.c_str()) && nhub_semver_is_valid(rv->tag.c_str())) {
+    rv->update_checked = true;
+    rv->update_available = nhub_is_update_available(rv->current_version.c_str(), rv->tag.c_str());
+  }
 }
 
 inline bool verify_file_into_release_state(const std::string &file_path, ReleaseViewState *rv) {
@@ -348,6 +366,7 @@ inline bool load_release_json_into_release_state(const std::string &release_json
   rv->draft = info.draft;
   rv->prerelease = info.prerelease;
   rv->assets = std::move(parsed_assets);
+  evaluate_release_update(rv, rv->current_version);
   recompute_release_status(rv);
   return true;
 }
@@ -359,6 +378,10 @@ inline std::string format_release_summary(const ReleaseViewState &rv) {
     out += "tag=" + rv.tag;
     if (rv.draft) out += " [draft]";
     if (rv.prerelease) out += " [prerelease]";
+    if (rv.update_checked) {
+      out += rv.update_available ? (" [UPDATE vs " + rv.current_version + "]")
+                                 : (" [up-to-date vs " + rv.current_version + "]");
+    }
   }
   if (!rv.asset.empty()) {
     if (!out.empty()) out += "  ";
@@ -393,6 +416,10 @@ inline std::string format_release_summary(const ReleaseViewState &rv) {
 
 inline std::string format_release_tooltip(const std::string &rsum, const ReleaseViewState &rv) {
   std::string tip = rsum;
+  if (rv.update_checked) {
+    tip += "\nCurrent version: " + rv.current_version +
+           (rv.update_available ? " (update available)" : " (up to date)");
+  }
   if (!rv.expected_sha256.empty()) {
     tip += "\nExpected SHA-256: " + rv.expected_sha256;
   }
