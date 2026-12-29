@@ -324,6 +324,30 @@ int main() {
   const EmptyStateCopy fs = filtered_apps_empty_state_copy(AppFilterMode::ALL, "zzz");
   CHECK(std::string(fs.title) == "No Matching Apps Found");
 
+  /* Interactive registry manifest validation */
+  const std::string valid_reg = make_temp_path("reg_valid.json");
+  write_file_str(
+      valid_reg,
+      "{\"organization\":\"TestOrg\",\"apps\":[{"
+      "\"id\":\"demo\",\"repo\":\"N2FlowJS/nbase\",\"default_port\":1999,"
+      "\"description\":\"Demo\",\"linux_bins\":[\"demo\"],\"windows_bins\":[\"demo.exe\"]}]}");
+  std::string reg_org, reg_err;
+  size_t reg_cnt = 0U;
+  CHECK(validate_registry_manifest_file(valid_reg, &reg_org, &reg_cnt, &reg_err));
+  CHECK(reg_org == "TestOrg" && reg_cnt == 1U && reg_err.empty());
+
+  const std::string bad_reg = make_temp_path("reg_bad.json");
+  write_file_str(bad_reg, "{bad_json");
+  CHECK(!validate_registry_manifest_file(bad_reg, &reg_org, &reg_cnt, &reg_err));
+  CHECK(reg_err == "invalid registry JSON or duplicate app port");
+  const std::string tmp_dir = valid_reg.substr(0U, valid_reg.find_last_of('/'));
+  CHECK(!validate_registry_manifest_file(tmp_dir, &reg_org, &reg_cnt, &reg_err));
+  CHECK(reg_err == "registry path is not a regular file");
+  CHECK(!validate_registry_manifest_file("", &reg_org, &reg_cnt, &reg_err));
+  CHECK(reg_err == "empty registry path");
+
+  std::remove(valid_reg.c_str());
+  std::remove(bad_reg.c_str());
   std::remove(rel_path.c_str());
   std::remove(sums_path.c_str());
   std::remove(win_file.c_str());

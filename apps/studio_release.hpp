@@ -711,6 +711,33 @@ inline ReleaseAlertCopy format_release_alert(const ReleaseViewState &rv) {
   return a;
 }
 
+inline bool validate_registry_manifest_file(
+    const std::string &path,
+    std::string *out_org,
+    size_t *out_app_count,
+    std::string *out_err) {
+  if (out_org) out_org->clear();
+  if (out_app_count) *out_app_count = 0U;
+  if (out_err) out_err->clear();
+  if (path.empty()) {
+    if (out_err) *out_err = "empty registry path";
+    return false;
+  }
+  if (!nhub_probe_is_regular_file(path.c_str())) {
+    if (out_err) *out_err = "registry path is not a regular file";
+    return false;
+  }
+  nhub_registry_t reg;
+  if (!nhub_registry_load_file(path.c_str(), &reg)) {
+    if (out_err) *out_err = "invalid registry JSON or duplicate app port";
+    return false;
+  }
+  if (out_org) *out_org = reg.organization;
+  if (out_app_count) *out_app_count = reg.app_count;
+  nhub_registry_free(&reg);
+  return true;
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */

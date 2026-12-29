@@ -648,6 +648,7 @@ constexpr int ID_BTN_NEXT_ASSET = 109;
 constexpr int ID_BTN_COPY_SHA256 = 110;
 constexpr int ID_CMB_APP_FILTER = 111;
 constexpr int ID_EDT_SEARCH = 112;
+constexpr int ID_BTN_LOAD_REGISTRY = 113;
 constexpr int ID_BTN_BASE = 200;
 constexpr int ID_BTN_LAUNCH_BASE = 300;
 constexpr int ID_BTN_DAEMON_BASE = 450;
@@ -671,6 +672,7 @@ struct WinState {
   HWND btn_release_json = nullptr;
   HWND btn_checksums = nullptr;
   HWND btn_verify = nullptr;
+  HWND btn_registry = nullptr;
   HWND btn_reload = nullptr;
   HWND btn_theme = nullptr;
   HWND btn_open_release = nullptr;
@@ -720,19 +722,22 @@ void layout_win_controls(HWND hwnd) {
   int w = rc.right - rc.left;
   if (w < 320) w = 320;
   if (g_win.btn_release_json) {
-    MoveWindow(g_win.btn_release_json, w - 486, 22, 82, 26, TRUE);
+    MoveWindow(g_win.btn_release_json, w - 512, 22, 76, 26, TRUE);
   }
   if (g_win.btn_checksums) {
-    MoveWindow(g_win.btn_checksums, w - 398, 22, 88, 26, TRUE);
+    MoveWindow(g_win.btn_checksums, w - 430, 22, 84, 26, TRUE);
   }
   if (g_win.btn_verify) {
-    MoveWindow(g_win.btn_verify, w - 304, 22, 88, 26, TRUE);
+    MoveWindow(g_win.btn_verify, w - 340, 22, 82, 26, TRUE);
+  }
+  if (g_win.btn_registry) {
+    MoveWindow(g_win.btn_registry, w - 252, 22, 74, 26, TRUE);
   }
   if (g_win.btn_reload) {
-    MoveWindow(g_win.btn_reload, w - 208, 22, 84, 26, TRUE);
+    MoveWindow(g_win.btn_reload, w - 172, 22, 72, 26, TRUE);
   }
   if (g_win.btn_theme) {
-    MoveWindow(g_win.btn_theme, w - 114, 22, 90, 26, TRUE);
+    MoveWindow(g_win.btn_theme, w - 94, 22, 74, 26, TRUE);
   }
   if (g_win.edt_search) {
     MoveWindow(g_win.edt_search, (w > 370) ? (w - 346) : 20, 154, 168, 24, TRUE);
@@ -920,8 +925,8 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
   SetBkMode(hdc, TRANSPARENT);
   HFONT oldf = reinterpret_cast<HFONT>(SelectObject(hdc, g_win.theme.font_ui));
 
-  if (w >= 780) {
-    RECT badge_rc = {w - 584, 22, w - 496, 48};
+  if (w >= 860) {
+    RECT badge_rc = {w - 596, 22, w - 520, 48};
     nui::win32::draw_badge(hdc, badge_rc, L"READY", g_win.theme.font_bold, p, true);
   }
 
@@ -1126,10 +1131,13 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                           0, 0, 88, 26, hwnd,
                                           reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_LOAD_CHECKSUMS)), nullptr, nullptr);
       g_win.btn_verify = CreateWindowW(L"BUTTON", L"Verify File", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                       0, 0, 88, 26, hwnd,
+                                       0, 0, 82, 26, hwnd,
                                        reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_VERIFY_FILE)), nullptr, nullptr);
+      g_win.btn_registry = CreateWindowW(L"BUTTON", L"Registry", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                         0, 0, 74, 26, hwnd,
+                                         reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_LOAD_REGISTRY)), nullptr, nullptr);
       g_win.btn_reload = CreateWindowW(L"BUTTON", L"Reload", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                       0, 0, 84, 26, hwnd,
+                                       0, 0, 72, 26, hwnd,
                                        reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_RELOAD)), nullptr, nullptr);
       g_win.btn_theme = CreateWindowW(L"BUTTON", L"Dark", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                       0, 0, 90, 26, hwnd,
@@ -1258,6 +1266,29 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           }
           rebuild_release_buttons(hwnd);
           layout_win_controls(hwnd);
+          InvalidateRect(hwnd, nullptr, TRUE);
+        }
+        return 0;
+      }
+      if (id == ID_BTN_LOAD_REGISTRY) {
+        std::string reg_path;
+        if (pick_open_file_win32(hwnd, L"Select App Registry Manifest (apps.json)",
+                                 L"JSON Files\0*.json\0All Files\0*.*\0",
+                                 &reg_path)) {
+          std::string org, rerr;
+          size_t app_cnt = 0U;
+          if (validate_registry_manifest_file(reg_path, &org, &app_cnt, &rerr)) {
+            g_win.opts.registry_path = reg_path;
+            g_win.opts.custom_registry = true;
+            g_win.snap = load_hub_snapshot(g_win.opts.registry_path.c_str(), g_win.opts.bin_dir.c_str(), !g_win.opts.custom_bin_dir);
+            g_win.status_text = "Loaded registry (" + org + ", " + std::to_string(app_cnt) + " apps).";
+            g_win.status_tone = "ok";
+            rebuild_release_buttons(hwnd);
+            layout_win_controls(hwnd);
+          } else {
+            g_win.status_text = "Registry load failed: " + rerr;
+            g_win.status_tone = "err";
+          }
           InvalidateRect(hwnd, nullptr, TRUE);
         }
         return 0;
@@ -2000,6 +2031,42 @@ void on_verify_file(GtkButton *, gpointer data) {
   gtk_widget_destroy(dlg);
 }
 
+void on_load_registry_file(GtkButton *, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st || !st->window) return;
+  GtkWidget *dlg = gtk_file_chooser_dialog_new(
+      "Select App Registry Manifest (apps.json)",
+      GTK_WINDOW(st->window),
+      GTK_FILE_CHOOSER_ACTION_OPEN,
+      "_Cancel", GTK_RESPONSE_CANCEL,
+      "_Load", GTK_RESPONSE_ACCEPT,
+      nullptr);
+  GtkFileFilter *flt = gtk_file_filter_new();
+  gtk_file_filter_set_name(flt, "JSON Files (*.json)");
+  gtk_file_filter_add_pattern(flt, "*.json");
+  gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dlg), flt);
+  if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+    char *fname = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
+    if (fname && fname[0] != '\0') {
+      std::string org, rerr;
+      size_t app_cnt = 0U;
+      if (validate_registry_manifest_file(fname, &org, &app_cnt, &rerr)) {
+        st->opts.registry_path = fname;
+        st->opts.custom_registry = true;
+        st->snap = load_hub_snapshot(st->opts.registry_path.c_str(), st->opts.bin_dir.c_str(), !st->opts.custom_bin_dir);
+        populate_apps(st);
+        set_gtk_status(st,
+                       "Loaded registry (" + org + ", " + std::to_string(app_cnt) + " apps).",
+                       "ok");
+      } else {
+        set_gtk_status(st, "Registry load failed: " + rerr, "err");
+      }
+    }
+    if (fname) g_free(fname);
+  }
+  gtk_widget_destroy(dlg);
+}
+
 void on_reload_registry(GtkButton *, gpointer data) {
   auto *st = static_cast<GtkHubState *>(data);
   st->snap = load_hub_snapshot(st->opts.registry_path.c_str(), st->opts.bin_dir.c_str(), !st->opts.custom_bin_dir);
@@ -2068,12 +2135,14 @@ int main(int argc, char **argv) {
   GtkWidget *rel_btn = nui::gtk3::make_secondary_button("Release JSON");
   GtkWidget *sums_btn = nui::gtk3::make_secondary_button("Checksums");
   GtkWidget *verify_btn = nui::gtk3::make_secondary_button("Verify File");
+  GtkWidget *registry_btn = nui::gtk3::make_secondary_button("Registry");
   GtkWidget *reload_btn = nui::gtk3::make_secondary_button("Reload");
   st.theme_btn = nui::gtk3::make_secondary_button("Dark");
 #else
   GtkWidget *rel_btn = gtk_button_new_with_label("Release JSON");
   GtkWidget *sums_btn = gtk_button_new_with_label("Checksums");
   GtkWidget *verify_btn = gtk_button_new_with_label("Verify File");
+  GtkWidget *registry_btn = gtk_button_new_with_label("Registry");
   GtkWidget *reload_btn = gtk_button_new_with_label("Reload");
   st.theme_btn = gtk_button_new_with_label("Dark");
 #endif
@@ -2083,6 +2152,8 @@ int main(int argc, char **argv) {
   gtk_box_pack_start(GTK_BOX(right_box), sums_btn, FALSE, FALSE, 0);
   g_signal_connect(verify_btn, "clicked", G_CALLBACK(on_verify_file), &st);
   gtk_box_pack_start(GTK_BOX(right_box), verify_btn, FALSE, FALSE, 0);
+  g_signal_connect(registry_btn, "clicked", G_CALLBACK(on_load_registry_file), &st);
+  gtk_box_pack_start(GTK_BOX(right_box), registry_btn, FALSE, FALSE, 0);
   g_signal_connect(reload_btn, "clicked", G_CALLBACK(on_reload_registry), &st);
   gtk_box_pack_start(GTK_BOX(right_box), reload_btn, FALSE, FALSE, 0);
   g_signal_connect(st.theme_btn, "clicked", G_CALLBACK(on_toggle_theme), &st);
