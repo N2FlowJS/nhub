@@ -575,6 +575,8 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
   string(JSON vf_act GET "${OUT_VF}" release actual_sha256)
   string(JSON vf_rel_tag GET "${OUT_VF_REL}" release tag)
   string(JSON vf_rel_sz GET "${OUT_VF_REL}" release asset_size)
+  string(JSON vf_rel_fsz GET "${OUT_VF_REL}" release file_size)
+  string(JSON vf_rel_sm GET "${OUT_VF_REL}" release size_match)
   string(JSON vf_rel_st GET "${OUT_VF_REL}" release status)
   string(JSON vf_ok_st GET "${OUT_VF_OK}" release status)
   string(JSON vf_ok_exp GET "${OUT_VF_OK}" release expected_sha256)
@@ -585,6 +587,8 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
      NOT vf_act STREQUAL "${VF_EXPECTED_HEX}" OR
      NOT vf_rel_tag STREQUAL "v9.9.9" OR
      NOT vf_rel_sz EQUAL 25 OR
+     NOT vf_rel_fsz EQUAL 25 OR
+     NOT vf_rel_sm STREQUAL "ON" OR
      NOT vf_rel_st STREQUAL "hashed" OR
      NOT vf_ok_st STREQUAL "verified" OR
      NOT vf_ok_exp STREQUAL "${VF_EXPECTED_HEX}" OR

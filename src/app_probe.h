@@ -30,6 +30,25 @@ static inline bool nhub_probe_is_regular_file(const char *path) {
 #endif
 }
 
+static inline bool nhub_probe_regular_file_size(const char *path, uint64_t *out_size) {
+  if (out_size) *out_size = 0ULL;
+  if (!path || path[0] == '\0') return false;
+#ifdef _WIN32
+  struct _stat64 sb;
+  if (_stat64(path, &sb) != 0 || ((sb.st_mode & _S_IFMT) != _S_IFREG) || sb.st_size < 0) {
+    return false;
+  }
+  if (out_size) *out_size = (uint64_t)sb.st_size;
+#else
+  struct stat sb;
+  if (stat(path, &sb) != 0 || !S_ISREG(sb.st_mode) || sb.st_size < 0) {
+    return false;
+  }
+  if (out_size) *out_size = (uint64_t)sb.st_size;
+#endif
+  return true;
+}
+
 static inline bool nhub_probe_join_path(const char *dir, const char *name, char *out, size_t cap) {
   if (!dir || dir[0] == '\0' || !name || name[0] == '\0' || !out || cap == 0U) return false;
   size_t dlen = strlen(dir);

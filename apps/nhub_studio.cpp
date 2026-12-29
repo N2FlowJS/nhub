@@ -582,7 +582,7 @@ void print_hub_status_json(const HubSnapshot &snap,
     std::string esc_adesc = json_escape(ralert.description);
     std::printf(
         ",\"release\":{\"tag\":\"%s\",\"current_version\":\"%s\",\"update_checked\":%s,\"update_available\":%s,"
-        "\"asset\":\"%s\",\"asset_size\":%llu,"
+        "\"asset\":\"%s\",\"asset_size\":%llu,\"file_size\":%llu,\"size_match\":%s,"
         "\"draft\":%s,\"prerelease\":%s,\"expected_sha256\":\"%s\","
         "\"actual_sha256\":\"%s\",\"status\":\"%s\",\"tone\":\"%s\",\"html_url\":\"%s\","
         "\"download_url\":\"%s\",\"checksums_url\":\"%s\","
@@ -593,6 +593,8 @@ void print_hub_status_json(const HubSnapshot &snap,
         rv->update_available ? "true" : "false",
         esc_asset.c_str(),
         static_cast<unsigned long long>(rv->asset_size),
+        static_cast<unsigned long long>(rv->file_size),
+        release_size_matches(*rv) ? "true" : "false",
         rv->draft ? "true" : "false",
         rv->prerelease ? "true" : "false",
         esc_exp.c_str(),

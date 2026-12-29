@@ -38,7 +38,7 @@ static void print_usage(void) {
   printf("                                             Extract release tag & verified asset URLs\n");
   printf("  nhub-cli release-assets <release.json> [--json]\n");
   printf("                                             List all validated assets in a release JSON\n");
-  printf("  nhub-cli inspect-release <app|repo> <release.json> [<asset>] <SHA256SUMS> <file> [--auto-asset] [--registry <apps.json>] [--json]\n");
+  printf("  nhub-cli inspect-release <app|repo> <release.json> [<asset>] <SHA256SUMS> <file> [--auto-asset] [--verify-size] [--registry <apps.json>] [--json]\n");
   printf("                                             Dry-run release metadata + SHA-256 verification\n");
   printf("  nhub-cli --version                         Print version\n");
 }
@@ -172,19 +172,23 @@ static bool cli_extract_flags_ex(
     bool *out_json_mode,
     const char **out_latest,
     const char **out_bin_dir,
-    bool *out_auto_asset) {
+    bool *out_auto_asset,
+    bool *out_verify_size) {
   int pc = 0;
   if (out_reg_path) *out_reg_path = NULL;
   if (out_json_mode) *out_json_mode = false;
   if (out_latest) *out_latest = NULL;
   if (out_bin_dir) *out_bin_dir = NULL;
   if (out_auto_asset) *out_auto_asset = false;
+  if (out_verify_size) *out_verify_size = false;
   for (int i = 2; i < argc; i++) {
     const char *a = argv[i];
     if (out_json_mode && strcmp(a, "--json") == 0) {
       *out_json_mode = true;
     } else if (out_auto_asset && strcmp(a, "--auto-asset") == 0) {
       *out_auto_asset = true;
+    } else if (out_verify_size && strcmp(a, "--verify-size") == 0) {
+      *out_verify_size = true;
     } else if (out_reg_path && strcmp(a, "--registry") == 0) {
       if (i + 1 >= argc || argv[i + 1][0] == '\0') {
         fprintf(stderr, "Missing or empty value for --registry\n");
@@ -228,7 +232,7 @@ static bool cli_extract_flags(
     const char **out_latest,
     const char **out_bin_dir) {
   return cli_extract_flags_ex(
-      argc, argv, max_pos, out_pargc, pargv, out_reg_path, out_json_mode, out_latest, out_bin_dir, NULL);
+      argc, argv, max_pos, out_pargc, pargv, out_reg_path, out_json_mode, out_latest, out_bin_dir, NULL, NULL);
 }
 
 static bool cli_resolve_app(
@@ -868,9 +872,10 @@ int main(int argc, char **argv) {
     const char *reg_path = NULL;
     bool json_mode = false;
     bool auto_asset = false;
+    bool verify_size = false;
     int pargc = 0;
     const char *pargv[5];
-    if (!cli_extract_flags_ex(argc, argv, 5, &pargc, pargv, &reg_path, &json_mode, NULL, NULL, &auto_asset) ||
+    if (!cli_extract_flags_ex(argc, argv, 5, &pargc, pargv, &reg_path, &json_mode, NULL, NULL, &auto_asset, &verify_size) ||
         (auto_asset ? (pargc != 4) : (pargc != 5))) {
       fprintf(stderr, "Invalid inspect-release arguments\n");
       return 1;
@@ -929,11 +934,16 @@ int main(int argc, char **argv) {
       return 1;
     }
     char actual_hex[65];
-    if (!nhub_sha256_file(file_path, actual_hex)) {
+    uint64_t file_size = 0ULL;
+    if (!nhub_probe_regular_file_size(file_path, &file_size) || !nhub_sha256_file(file_path, actual_hex)) {
       fprintf(stderr, "Failed to hash file: %s\n", file_path);
       return 1;
     }
+    bool size_known = (info.asset_size > 0ULL);
+    bool size_match = size_known ? (file_size == info.asset_size) : true;
+    bool size_ok = !verify_size || (size_known && file_size == info.asset_size);
     bool verified = equal_hex64_ci(actual_hex, expected_hex);
+    const char *status_str = !verified ? "mismatch" : (!size_ok ? "size_mismatch" : "verified");
     if (json_mode) {
       fputs("{\"repo\":", stdout);
       json_escape_print(repo);
@@ -943,7 +953,10 @@ int main(int argc, char **argv) {
       json_escape_print(info.tag_name);
       fputs(",\"asset\":", stdout);
       json_escape_print(asset);
-      printf(",\"asset_size\":%llu,\"download\":", (unsigned long long)info.asset_size);
+      printf(",\"asset_size\":%llu,\"file_size\":%llu,\"size_match\":%s,\"download\":",
+             (unsigned long long)info.asset_size,
+             (unsigned long long)file_size,
+             size_match ? "true" : "false");
       json_escape_print(info.download_url);
       fputs(",\"checksums\":", stdout);
       json_escape_print(info.checksums_url);
@@ -952,7 +965,7 @@ int main(int argc, char **argv) {
       fputs(",\"actual_sha256\":", stdout);
       json_escape_print(actual_hex);
       fputs(",\"status\":", stdout);
-      json_escape_print(verified ? "verified" : "mismatch");
+      json_escape_print(status_str);
       fputs("}\n", stdout);
     } else {
       printf("repo=%s\n", repo);
@@ -960,13 +973,15 @@ int main(int argc, char **argv) {
       printf("tag=%s\n", info.tag_name);
       printf("asset=%s\n", asset);
       printf("asset_size=%llu\n", (unsigned long long)info.asset_size);
+      printf("file_size=%llu\n", (unsigned long long)file_size);
+      printf("size_match=%s\n", size_match ? "true" : "false");
       printf("download=%s\n", info.download_url);
       printf("checksums=%s\n", info.checksums_url);
       printf("expected_sha256=%s\n", expected_hex);
       printf("actual_sha256=%s\n", actual_hex);
-      printf("status=%s\n", verified ? "verified" : "mismatch");
+      printf("status=%s\n", status_str);
     }
-    return verified ? 0 : 1;
+    return (verified && size_ok) ? 0 : 1;
   }
 
   print_usage();

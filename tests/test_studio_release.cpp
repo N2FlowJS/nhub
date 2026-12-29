@@ -405,6 +405,25 @@ int main() {
     CHECK(sec.release_card_title && std::string(sec.release_card_title) == "Release & Checksum Verification");
   }
 
+  /* Release disk size telemetry and size-mismatch alert/KV coverage */
+  {
+    ReleaseViewState s_rv;
+    CHECK(load_release_json_into_release_state(rel_path, path_basename(lin_file), false, &s_rv));
+    CHECK(verify_file_into_release_state(lin_file, &s_rv));
+    CHECK(s_rv.file_size == 11U && s_rv.asset_size == 2048U);
+    CHECK(!release_size_matches(s_rv));
+    const ReleaseKvFields skv = format_release_kv_fields(s_rv);
+    CHECK(skv.asset_size == "2.0 KiB (2048 B)");
+    CHECK(skv.disk_size == "11 B (!)");
+    const ReleaseAlertCopy sal = format_release_alert(s_rv);
+    CHECK(sal.visible && sal.tone == "err" && sal.title == "Downloaded Size Mismatch");
+
+    s_rv.asset_size = 11U;
+    CHECK(release_size_matches(s_rv));
+    const ReleaseKvFields mkv = format_release_kv_fields(s_rv);
+    CHECK(mkv.asset_size == "11 B" && mkv.disk_size == "11 B");
+  }
+
   std::remove(valid_reg.c_str());
   std::remove(bad_reg.c_str());
   std::remove(rel_path.c_str());

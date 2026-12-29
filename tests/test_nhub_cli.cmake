@@ -894,10 +894,32 @@ if(NOT rc EQUAL 0 OR NOT out MATCHES "https://github\\.com/N2FlowJS/nhub/release
 endif()
 
 execute_process(COMMAND "${PROG}" inspect-release nhub "${cust_rel}" "nhub-0.2.0-linux.tar.gz" "${cust_sums}" "${cust_asset}" --registry "${cust_reg}" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
-if(NOT rc EQUAL 0 OR NOT out MATCHES "\"repo\":\"N2FlowJS/nhub\"" OR NOT out MATCHES "\"status\":\"verified\"")
+if(NOT rc EQUAL 0
+   OR NOT out MATCHES "\"repo\":\"N2FlowJS/nhub\""
+   OR NOT out MATCHES "\"file_size\":20"
+   OR NOT out MATCHES "\"size_match\":true"
+   OR NOT out MATCHES "\"status\":\"verified\"")
   file(REMOVE_RECURSE "${cust_dir}")
   message(FATAL_ERROR "nhub-cli inspect-release --registry failed (${rc}): ${out}")
 endif()
+
+execute_process(COMMAND "${PROG}" inspect-release nhub "${cust_rel}" "nhub-0.2.0-linux.tar.gz" "${cust_sums}" "${cust_asset}" --verify-size --registry "${cust_reg}" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "\"size_match\":true" OR NOT out MATCHES "\"status\":\"verified\"")
+  file(REMOVE_RECURSE "${cust_dir}")
+  message(FATAL_ERROR "nhub-cli inspect-release --verify-size failed (${rc}): ${out}")
+endif()
+
+file(WRITE "${cust_asset}" "nhub-release-payload-extra")
+file(SHA256 "${cust_asset}" cust_sz_hex)
+file(WRITE "${cust_sums}" "${cust_sz_hex}  nhub-0.2.0-linux.tar.gz\n")
+execute_process(COMMAND "${PROG}" inspect-release nhub "${cust_rel}" "nhub-0.2.0-linux.tar.gz" "${cust_sums}" "${cust_asset}" --verify-size --registry "${cust_reg}" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(rc EQUAL 0 OR NOT out MATCHES "\"file_size\":26" OR NOT out MATCHES "\"size_match\":false" OR NOT out MATCHES "\"status\":\"size_mismatch\"")
+  file(REMOVE_RECURSE "${cust_dir}")
+  message(FATAL_ERROR "nhub-cli inspect-release --verify-size should fail on size mismatch (${rc}): ${out}")
+endif()
+file(WRITE "${cust_asset}" "nhub-release-payload")
+file(SHA256 "${cust_asset}" cust_hex)
+file(WRITE "${cust_sums}" "${cust_hex}  nhub-0.2.0-linux.tar.gz\n")
 
 execute_process(COMMAND "${PROG}" inspect-release nhub "${cust_rel}" "${cust_sums}" "${cust_asset}" --auto-asset --registry "${cust_reg}" --json RESULT_VARIABLE rc OUTPUT_VARIABLE out)
 if(NOT rc EQUAL 0 OR NOT out MATCHES "\"asset\":\"nhub-0\\.2\\.0-linux\\.tar\\.gz\"" OR NOT out MATCHES "\"status\":\"verified\"")

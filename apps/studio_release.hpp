@@ -31,6 +31,7 @@ struct ReleaseViewState {
   bool update_checked = false;
   bool update_available = false;
   uint64_t asset_size = 0U;
+  uint64_t file_size = 0U;
   std::string tag;
   std::string current_version;
   std::string asset;
@@ -165,14 +166,18 @@ inline bool verify_file_into_release_state(const std::string &file_path, Release
   if (rv->asset.empty()) {
     rv->asset = path_basename(file_path);
   }
+  uint64_t disk_size = 0ULL;
   char actual[65];
-  if (!nhub_sha256_file(file_path.c_str(), actual)) {
+  if (!nhub_probe_regular_file_size(file_path.c_str(), &disk_size) ||
+      !nhub_sha256_file(file_path.c_str(), actual)) {
+    rv->file_size = 0U;
     rv->actual_sha256.clear();
     rv->status = "error";
     rv->error = "failed to hash verify file";
     return false;
   }
   rv->error.clear();
+  rv->file_size = disk_size;
   rv->actual_sha256 = actual;
   recompute_release_status(rv);
   return true;
@@ -293,6 +298,7 @@ inline bool select_release_asset(ReleaseViewState *rv,
       rv->download_url = a.download_url;
       rv->asset_size = a.size;
       if (switched) {
+        rv->file_size = 0U;
         rv->expected_sha256.clear();
         rv->actual_sha256.clear();
         rv->error.clear();
@@ -334,6 +340,7 @@ inline bool verify_selected_file_into_release_state(const std::string &file_path
       if (switched_asset) {
         rv->download_url.clear();
         rv->asset_size = 0U;
+        rv->file_size = 0U;
         rv->expected_sha256.clear();
         if (!checksums_path.empty()) {
           (void)load_checksums_into_release_state(checksums_path, "", rv);
@@ -464,7 +471,14 @@ inline std::string format_release_tooltip(const std::string &rsum, const Release
       tip += a.name + " (" + std::to_string(a.size) + " B)";
     }
   }
+  if (rv.file_size > 0U) {
+    tip += "\nDisk file size: " + std::to_string(rv.file_size) + " B";
+  }
   return tip;
+}
+
+inline bool release_size_matches(const ReleaseViewState &rv) {
+  return rv.file_size == 0U || rv.asset_size == 0U || rv.file_size == rv.asset_size;
 }
 
 struct EmptyStateCopy {
@@ -485,6 +499,7 @@ inline EmptyStateCopy release_empty_state_copy() {
 struct ReleaseKvFields {
   std::string tag = "\xE2\x80\x94";
   std::string asset_size = "\xE2\x80\x94";
+  std::string disk_size = "\xE2\x80\x94";
   std::string update = "\xE2\x80\x94";
   std::string sha256_preview = "\xE2\x80\x94";
 };
@@ -517,6 +532,14 @@ inline ReleaseKvFields format_release_kv_fields(const ReleaseViewState &rv) {
   }
   if (rv.asset_size > 0U) {
     kv.asset_size = format_bytes_human(rv.asset_size);
+  } else if (rv.file_size > 0U) {
+    kv.asset_size = format_bytes_human(rv.file_size);
+  }
+  if (rv.file_size > 0U) {
+    kv.disk_size = format_bytes_human(rv.file_size);
+    if (!rv.actual_sha256.empty() && !release_size_matches(rv)) {
+      kv.disk_size += " (!)";
+    }
   }
   if (rv.update_checked) {
     kv.update = (rv.update_available ? "Update vs " : "Up to date vs ") + rv.current_version;
@@ -663,6 +686,14 @@ inline ReleaseAlertCopy format_release_alert(const ReleaseViewState &rv) {
     a.title = "SHA-256 Checksum Mismatch";
     a.description = "Do NOT execute " + (!rv.asset.empty() ? rv.asset : std::string("this artifact")) +
                     ": computed digest does not match SHA256SUMS.";
+    return a;
+  }
+  if (!rv.actual_sha256.empty() && !release_size_matches(rv)) {
+    a.tone = "err";
+    a.title = "Downloaded Size Mismatch";
+    a.description = "Artifact " + (!rv.asset.empty() ? rv.asset : std::string("file")) + " is " +
+                    std::to_string(rv.file_size) + " B on disk vs " +
+                    std::to_string(rv.asset_size) + " B in release metadata.";
     return a;
   }
   if (rv.status == "verified") {
