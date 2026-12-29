@@ -1,0 +1,139 @@
+#include "../apps/studio_release.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+#ifdef _WIN32
+#include <process.h>
+#define getpid_compat _getpid
+#else
+#include <unistd.h>
+#define getpid_compat getpid
+#endif
+
+#define CHECK(cond)                                                               \
+  do {                                                                            \
+    if (!(cond)) {                                                                \
+      std::fprintf(stderr, "CHECK failed (%s:%d): %s\n", __FILE__, __LINE__, #cond); \
+      return 1;                                                                   \
+    }                                                                             \
+  } while (0)
+
+static std::string make_temp_path(const char *suffix) {
+  const char *tmp = std::getenv("TMPDIR");
+#ifdef _WIN32
+  if (!tmp || tmp[0] == '\0') tmp = std::getenv("TEMP");
+#endif
+  if (!tmp || tmp[0] == '\0') tmp = "/tmp";
+  return std::string(tmp) + "/nhub_test_sr_" + std::to_string(static_cast<long>(getpid_compat())) + "_" + suffix;
+}
+
+static void write_file_str(const std::string &path, const std::string &content) {
+  FILE *fp = std::fopen(path.c_str(), "wb");
+  if (!fp) std::abort();
+  size_t n = std::fwrite(content.data(), 1U, content.size(), fp);
+  if (n != content.size() || std::fclose(fp) != 0) std::abort();
+}
+
+int main() {
+  using namespace nhub_studio;
+
+  std::string rel_path = make_temp_path("release.json");
+  std::string sums_path = make_temp_path("SHA256SUMS.txt");
+  std::string win_file = make_temp_path("nbase-v1.0.0-windows-x64-setup.exe");
+  std::string lin_file = make_temp_path("nbase-v1.0.0-linux-x64.tar.gz");
+  std::string other_file = make_temp_path("local-other.bin");
+
+  write_file_str(win_file, "win-payload");
+  write_file_str(lin_file, "lin-payload");
+  write_file_str(other_file, "other-payload");
+
+  char win_hex[65] = {0};
+  char lin_hex[65] = {0};
+  CHECK(nhub_sha256_file(win_file.c_str(), win_hex));
+  CHECK(nhub_sha256_file(lin_file.c_str(), lin_hex));
+
+  std::string sums_content =
+      std::string(win_hex) + "  " + path_basename(win_file) + "\n" +
+      std::string(lin_hex) + "  " + path_basename(lin_file) + "\n";
+  write_file_str(sums_path, sums_content);
+
+  std::string rel_json =
+      "{\"tag_name\":\"v1.0.0\",\"draft\":false,\"prerelease\":false,"
+      "\"html_url\":\"https://github.com/N2FlowJS/nbase/releases/tag/v1.0.0\","
+      "\"assets\":["
+      "{\"name\":\"SHA256SUMS.txt\",\"size\":128,"
+      "\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v1.0.0/SHA256SUMS.txt\"},"
+      "{\"name\":\"" + path_basename(win_file) + "\",\"size\":4096,"
+      "\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v1.0.0/" + path_basename(win_file) + "\"},"
+      "{\"name\":\"" + path_basename(lin_file) + "\",\"size\":2048,"
+      "\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v1.0.0/" + path_basename(lin_file) + "\"}"
+      "]}";
+  write_file_str(rel_path, rel_json);
+
+  ReleaseViewState rv;
+  CHECK(load_release_json_into_release_state(rel_path, "", true, &rv));
+  CHECK(rv.active);
+  CHECK(rv.parsed);
+  CHECK(rv.assets.size() == 2U);
+#ifdef _WIN32
+  CHECK(rv.asset == path_basename(win_file));
+  CHECK(rv.asset_size == 4096U);
+#else
+  CHECK(rv.asset == path_basename(lin_file));
+  CHECK(rv.asset_size == 2048U);
+#endif
+  CHECK(load_checksums_into_release_state(sums_path, "", &rv));
+  CHECK(rv.status == "expected");
+
+  std::string summary1 = format_release_summary(rv);
+  CHECK(summary1.find("/2]") != std::string::npos);
+  std::string tip = format_release_tooltip(summary1, rv);
+  CHECK(tip.find("Assets (2):") != std::string::npos);
+  CHECK(tip.find("* " + rv.asset) != std::string::npos);
+
+  /* Cycle to the other asset and verify expected SHA-256 updates cleanly. */
+  const std::string first_asset = rv.asset;
+  CHECK(cycle_next_release_asset(&rv, sums_path));
+  CHECK(rv.asset != first_asset);
+  CHECK(rv.status == "expected");
+  CHECK(rv.actual_sha256.empty());
+#ifdef _WIN32
+  CHECK(rv.asset == path_basename(lin_file));
+  CHECK(rv.asset_size == 2048U);
+  CHECK(equal_hex64_ci(rv.expected_sha256.c_str(), lin_hex));
+#else
+  CHECK(rv.asset == path_basename(win_file));
+  CHECK(rv.asset_size == 4096U);
+  CHECK(equal_hex64_ci(rv.expected_sha256.c_str(), win_hex));
+#endif
+
+  /* Verify matching file for first_asset syncs asset_size, download_url, and verified status. */
+  const std::string match_file = (first_asset == path_basename(win_file)) ? win_file : lin_file;
+  CHECK(verify_selected_file_into_release_state(match_file, "", sums_path, &rv));
+  CHECK(rv.asset == first_asset);
+  CHECK(rv.status == "verified");
+  CHECK(!rv.download_url.empty());
+
+  /* Verifying an unrelated local file clears stale download_url/asset_size and computes hash. */
+  CHECK(verify_selected_file_into_release_state(other_file, "", sums_path, &rv));
+  CHECK(rv.asset == path_basename(other_file));
+  CHECK(rv.download_url.empty());
+  CHECK(rv.asset_size == 0U);
+  CHECK(rv.expected_sha256.empty());
+  CHECK(rv.status == "hashed");
+
+  /* Edge cases: invalid/empty cycle calls. */
+  ReleaseViewState empty_rv;
+  CHECK(!cycle_next_release_asset(&empty_rv, ""));
+  CHECK(!cycle_next_release_asset(nullptr, ""));
+  CHECK(!select_release_asset(&rv, "missing.tar.gz", ""));
+
+  std::remove(rel_path.c_str());
+  std::remove(sums_path.c_str());
+  std::remove(win_file.c_str());
+  std::remove(lin_file.c_str());
+  std::remove(other_file.c_str());
+  return 0;
+}

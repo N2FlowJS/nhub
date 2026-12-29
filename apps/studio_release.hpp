@@ -1,0 +1,415 @@
+#ifndef NHUB_STUDIO_RELEASE_HPP
+#define NHUB_STUDIO_RELEASE_HPP
+
+#include "nhub.h"
+#include "../src/app_probe.h"
+extern "C" {
+#include "../src/release_internal.h"
+}
+
+#include <cctype>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace nhub_studio {
+
+struct ReleaseAssetItem {
+  std::string name;
+  std::string download_url;
+  uint64_t size = 0U;
+};
+
+struct ReleaseViewState {
+  bool active = false;
+  bool parsed = false;
+  bool draft = false;
+  bool prerelease = false;
+  uint64_t asset_size = 0U;
+  std::string tag;
+  std::string asset;
+  std::string html_url;
+  std::string download_url;
+  std::string checksums_url;
+  std::string expected_sha256;
+  std::string actual_sha256;
+  std::string status = "none"; /* none | pending | expected | hashed | verified | mismatch | error */
+  std::string error;
+  std::vector<ReleaseAssetItem> assets;
+};
+
+inline bool read_text_file_bounded(const std::string &path, size_t max_bytes, std::string *out_text) {
+  if (!out_text || !nhub_probe_is_regular_file(path.c_str())) return false;
+  FILE *fp = std::fopen(path.c_str(), "rb");
+  if (!fp) return false;
+  out_text->clear();
+  char buf[4096];
+  size_t total = 0U;
+  while (true) {
+    size_t n = std::fread(buf, 1U, sizeof(buf), fp);
+    if (n == 0U) break;
+    if (total + n > max_bytes) {
+      std::fclose(fp);
+      out_text->clear();
+      return false;
+    }
+    out_text->append(buf, n);
+    total += n;
+  }
+  bool ok = !std::ferror(fp);
+  std::fclose(fp);
+  return ok;
+}
+
+inline bool equal_hex64_ci(const char *a, const char *b) {
+  if (!a || !b || std::strlen(a) != NHUB_SHA256_HEX_LEN || std::strlen(b) != NHUB_SHA256_HEX_LEN) {
+    return false;
+  }
+  unsigned char diff = 0U;
+  for (size_t i = 0U; i < NHUB_SHA256_HEX_LEN; i++) {
+    auto ca = static_cast<unsigned char>(a[i]);
+    auto cb = static_cast<unsigned char>(b[i]);
+    if (!std::isxdigit(ca) || !std::isxdigit(cb)) return false;
+    diff |= static_cast<unsigned char>(std::tolower(ca) ^ std::tolower(cb));
+  }
+  return diff == 0U;
+}
+
+inline std::string path_basename(const std::string &path) {
+  size_t pos = path.find_last_of("/\\");
+  if (pos == std::string::npos) return path;
+  return path.substr(pos + 1U);
+}
+
+inline void recompute_release_status(ReleaseViewState *rv) {
+  if (!rv) return;
+  if (!rv->actual_sha256.empty() && !rv->expected_sha256.empty()) {
+    rv->status = equal_hex64_ci(rv->actual_sha256.c_str(), rv->expected_sha256.c_str())
+                     ? "verified"
+                     : "mismatch";
+  } else if (!rv->actual_sha256.empty()) {
+    rv->status = "hashed";
+  } else if (!rv->expected_sha256.empty()) {
+    rv->status = "expected";
+  } else {
+    rv->status = "pending";
+  }
+}
+
+inline void clear_parsed_release_metadata(ReleaseViewState *rv) {
+  if (!rv) return;
+  rv->parsed = false;
+  rv->tag.clear();
+  rv->html_url.clear();
+  rv->download_url.clear();
+  rv->checksums_url.clear();
+  rv->asset_size = 0U;
+  rv->draft = false;
+  rv->prerelease = false;
+  rv->assets.clear();
+}
+
+inline bool verify_file_into_release_state(const std::string &file_path, ReleaseViewState *rv) {
+  if (!rv || file_path.empty()) return false;
+  rv->active = true;
+  if (rv->asset.empty()) {
+    rv->asset = path_basename(file_path);
+  }
+  char actual[65];
+  if (!nhub_sha256_file(file_path.c_str(), actual)) {
+    rv->actual_sha256.clear();
+    rv->status = "error";
+    rv->error = "failed to hash verify file";
+    return false;
+  }
+  rv->error.clear();
+  rv->actual_sha256 = actual;
+  recompute_release_status(rv);
+  return true;
+}
+
+inline bool load_checksums_into_release_state(const std::string &checksums_path,
+                                              const std::string &preferred_asset,
+                                              ReleaseViewState *rv) {
+  if (!rv || checksums_path.empty()) return false;
+  rv->active = true;
+  if (!preferred_asset.empty()) {
+    rv->asset = preferred_asset;
+  }
+  if (rv->asset.empty()) {
+    rv->expected_sha256.clear();
+    rv->status = "error";
+    rv->error = "missing --asset for --checksums";
+    return false;
+  }
+  std::string sums;
+  if (!read_text_file_bounded(checksums_path, 1U * 1024U * 1024U, &sums)) {
+    rv->expected_sha256.clear();
+    rv->status = "error";
+    rv->error = "failed to read checksums file";
+    return false;
+  }
+  char hex[65];
+  if (!nhub_lookup_sha256sums(sums.c_str(), rv->asset.c_str(), hex)) {
+    rv->expected_sha256.clear();
+    rv->status = "error";
+    rv->error = "asset checksum not found";
+    return false;
+  }
+  rv->error.clear();
+  rv->expected_sha256 = hex;
+  recompute_release_status(rv);
+  return true;
+}
+
+inline bool contains_ci(const std::string &haystack, const char *needle) {
+  if (!needle || needle[0] == '\0') return false;
+  std::string low;
+  low.reserve(haystack.size());
+  for (unsigned char ch : haystack) {
+    low.push_back(static_cast<char>(std::tolower(ch)));
+  }
+  return low.find(needle) != std::string::npos;
+}
+
+inline int score_release_asset_for_host(const char *name) {
+  if (!name || name[0] == '\0' || !nhub_valid_asset_name(name)) return -1;
+  if (std::strcmp(name, "SHA256SUMS") == 0 || std::strcmp(name, "SHA256SUMS.txt") == 0) {
+    return -1;
+  }
+  std::string s(name);
+  if (s.size() > 7U && contains_ci(s.substr(s.size() - 7U), ".sha256")) {
+    return -1;
+  }
+#ifdef _WIN32
+  if (contains_ci(s, ".exe") || contains_ci(s, ".msi")) return 4;
+  if (contains_ci(s, "windows") || contains_ci(s, "win64")) return 3;
+  if (contains_ci(s, ".zip")) return 2;
+  return 1;
+#else
+  if (contains_ci(s, "linux")) return 4;
+  if (contains_ci(s, ".tar.gz") || contains_ci(s, ".tgz") ||
+      contains_ci(s, ".deb") || contains_ci(s, ".rpm")) {
+    return 3;
+  }
+  if (!contains_ci(s, ".exe") && !contains_ci(s, ".msi") &&
+      !contains_ci(s, "windows") && !contains_ci(s, "win64") &&
+      !contains_ci(s, "macos") && !contains_ci(s, "darwin")) {
+    return 2;
+  }
+  return 1;
+#endif
+}
+
+inline bool collect_release_assets_from_json(const std::string &json_text,
+                                             std::vector<ReleaseAssetItem> *out_assets,
+                                             std::string *out_best_asset) {
+  if (out_assets) out_assets->clear();
+  if (out_best_asset) out_best_asset->clear();
+  if (json_text.empty()) return false;
+  nhub_release_assets_info_t info;
+  if (!nhub_parse_release_assets(json_text.c_str(), &info)) return false;
+
+  std::string best_name;
+  int best_score = -1;
+  for (size_t i = 0U; i < info.asset_count; i++) {
+    int sc = score_release_asset_for_host(info.assets[i].name);
+    if (sc >= 0 && out_assets) {
+      ReleaseAssetItem item;
+      item.name = info.assets[i].name;
+      item.download_url = info.assets[i].download_url;
+      item.size = info.assets[i].size;
+      out_assets->push_back(item);
+    }
+    if (sc > best_score) {
+      best_score = sc;
+      best_name = info.assets[i].name;
+    }
+  }
+  nhub_release_assets_free(&info);
+  if (best_name.empty()) return false;
+  if (out_best_asset) *out_best_asset = best_name;
+  return true;
+}
+
+inline bool select_release_asset(ReleaseViewState *rv,
+                                 const std::string &asset_name,
+                                 const std::string &checksums_path) {
+  if (!rv || asset_name.empty()) return false;
+  for (const auto &a : rv->assets) {
+    if (a.name == asset_name) {
+      bool switched = (rv->asset != a.name);
+      rv->asset = a.name;
+      rv->download_url = a.download_url;
+      rv->asset_size = a.size;
+      if (switched) {
+        rv->expected_sha256.clear();
+        rv->actual_sha256.clear();
+        rv->error.clear();
+        if (!checksums_path.empty()) {
+          (void)load_checksums_into_release_state(checksums_path, "", rv);
+        }
+        if (rv->error.empty()) {
+          recompute_release_status(rv);
+        }
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+inline bool cycle_next_release_asset(ReleaseViewState *rv, const std::string &checksums_path) {
+  if (!rv || rv->assets.size() <= 1U) return false;
+  size_t next_idx = 0U;
+  for (size_t i = 0U; i < rv->assets.size(); i++) {
+    if (rv->assets[i].name == rv->asset) {
+      next_idx = (i + 1U) % rv->assets.size();
+      break;
+    }
+  }
+  return select_release_asset(rv, rv->assets[next_idx].name, checksums_path);
+}
+
+inline bool verify_selected_file_into_release_state(const std::string &file_path,
+                                                    const std::string &cli_asset_name,
+                                                    const std::string &checksums_path,
+                                                    ReleaseViewState *rv) {
+  if (!rv || file_path.empty()) return false;
+  std::string base = path_basename(file_path);
+  bool switched_asset = cli_asset_name.empty() && !rv->asset.empty() && rv->asset != base;
+  if (cli_asset_name.empty()) {
+    if (!select_release_asset(rv, base, checksums_path)) {
+      rv->asset = base;
+      if (switched_asset) {
+        rv->download_url.clear();
+        rv->asset_size = 0U;
+        rv->expected_sha256.clear();
+        if (!checksums_path.empty()) {
+          (void)load_checksums_into_release_state(checksums_path, "", rv);
+        }
+      }
+    }
+  }
+  return verify_file_into_release_state(file_path, rv);
+}
+
+inline bool load_release_json_into_release_state(const std::string &release_json_path,
+                                                 const std::string &preferred_asset,
+                                                 bool auto_infer_asset,
+                                                 ReleaseViewState *rv) {
+  if (!rv || release_json_path.empty()) return false;
+  const std::string prev_asset = rv->asset;
+  rv->active = true;
+  clear_parsed_release_metadata(rv);
+  if (!preferred_asset.empty()) {
+    rv->asset = preferred_asset;
+  }
+  std::string json;
+  if (!read_text_file_bounded(release_json_path, 4U * 1024U * 1024U, &json)) {
+    rv->status = "error";
+    rv->error = "failed to read release json";
+    return false;
+  }
+  std::vector<ReleaseAssetItem> parsed_assets;
+  std::string inferred;
+  bool has_downloadable = collect_release_assets_from_json(json, &parsed_assets, &inferred);
+  if (rv->asset.empty() && auto_infer_asset) {
+    if (!has_downloadable || inferred.empty()) {
+      rv->status = "error";
+      rv->error = "no downloadable asset found in release json";
+      return false;
+    }
+    rv->asset = inferred;
+  }
+  if (rv->asset != prev_asset) {
+    rv->expected_sha256.clear();
+  }
+  if (rv->asset.empty()) {
+    rv->status = "error";
+    rv->error = "missing --asset for --release-json";
+    return false;
+  }
+  nhub_release_info_t info;
+  if (!nhub_parse_release_json(json.c_str(), rv->asset.c_str(), &info)) {
+    rv->status = "error";
+    rv->error = "invalid release json or asset not found";
+    return false;
+  }
+  rv->error.clear();
+  rv->parsed = true;
+  rv->tag = info.tag_name;
+  rv->html_url = info.html_url;
+  rv->download_url = info.download_url;
+  rv->checksums_url = info.checksums_url;
+  rv->asset_size = info.asset_size;
+  rv->draft = info.draft;
+  rv->prerelease = info.prerelease;
+  rv->assets = std::move(parsed_assets);
+  recompute_release_status(rv);
+  return true;
+}
+
+inline std::string format_release_summary(const ReleaseViewState &rv) {
+  if (!rv.active) return "";
+  std::string out;
+  if (!rv.tag.empty()) {
+    out += "tag=" + rv.tag;
+    if (rv.draft) out += " [draft]";
+    if (rv.prerelease) out += " [prerelease]";
+  }
+  if (!rv.asset.empty()) {
+    if (!out.empty()) out += "  ";
+    out += "asset=" + rv.asset;
+    if (rv.assets.size() > 1U) {
+      for (size_t i = 0U; i < rv.assets.size(); i++) {
+        if (rv.assets[i].name == rv.asset) {
+          out += " [" + std::to_string(i + 1U) + "/" + std::to_string(rv.assets.size()) + "]";
+          break;
+        }
+      }
+    }
+    if (rv.asset_size > 0U) {
+      out += " (" + std::to_string(rv.asset_size) + " B)";
+    }
+  }
+  if (!rv.expected_sha256.empty()) {
+    if (!out.empty()) out += "  ";
+    out += "expected=" + rv.expected_sha256.substr(0U, 12) + "...";
+  }
+  if (!rv.actual_sha256.empty()) {
+    if (!out.empty()) out += "  ";
+    out += "actual=" + rv.actual_sha256.substr(0U, 12) + "...";
+  }
+  if (!out.empty()) out += "  ";
+  out += "status=" + rv.status;
+  if (!rv.error.empty()) {
+    out += " (" + rv.error + ")";
+  }
+  return out;
+}
+
+inline std::string format_release_tooltip(const std::string &rsum, const ReleaseViewState &rv) {
+  std::string tip = rsum;
+  if (!rv.expected_sha256.empty()) {
+    tip += "\nExpected SHA-256: " + rv.expected_sha256;
+  }
+  if (!rv.actual_sha256.empty()) {
+    tip += "\nActual SHA-256:   " + rv.actual_sha256;
+  }
+  if (rv.assets.size() > 1U) {
+    tip += "\nAssets (" + std::to_string(rv.assets.size()) + "):";
+    for (const auto &a : rv.assets) {
+      tip += "\n";
+      tip += (a.name == rv.asset ? "* " : "  ");
+      tip += a.name + " (" + std::to_string(a.size) + " B)";
+    }
+  }
+  return tip;
+}
+
+}  // namespace nhub_studio
+
+#endif /* NHUB_STUDIO_RELEASE_HPP */

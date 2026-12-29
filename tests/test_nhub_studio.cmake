@@ -628,13 +628,20 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
   string(JSON ap_dl GET "${OUT_AP}" release download_url)
   string(JSON ap_cs GET "${OUT_AP}" release checksums_url)
   string(JSON ap_st GET "${OUT_AP}" release status)
+  string(JSON ap_alen LENGTH "${OUT_AP}" release assets)
+  string(JSON ap_a0 GET "${OUT_AP}" release assets 0 name)
+  string(JSON ap_a0_sz GET "${OUT_AP}" release assets 0 size)
+  string(JSON ap_a1 GET "${OUT_AP}" release assets 1 name)
+  string(JSON ap_a1_dl GET "${OUT_AP}" release assets 1 download_url)
   string(JSON af_as GET "${OUT_AF}" release asset)
   string(JSON af_st GET "${OUT_AF}" release status)
+  string(JSON af_alen LENGTH "${OUT_AF}" release assets)
   string(JSON as_st GET "${OUT_AS}" release status)
   string(JSON as_er GET "${OUT_AS}" release error)
   string(JSON as_tag GET "${OUT_AS}" release tag)
   string(JSON as_dl GET "${OUT_AS}" release download_url)
   string(JSON as_sz GET "${OUT_AS}" release asset_size)
+  string(JSON as_alen LENGTH "${OUT_AS}" release assets)
   if(WIN32)
     set(EXPECT_AP_ASSET "nbase-v3.1.0-windows-x64-setup.exe")
   else()
@@ -644,13 +651,20 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
      NOT ap_dl STREQUAL "https://github.com/N2FlowJS/nbase/releases/download/v3.1.0/${EXPECT_AP_ASSET}" OR
      NOT ap_cs STREQUAL "https://github.com/N2FlowJS/nbase/releases/download/v3.1.0/SHA256SUMS.txt" OR
      NOT ap_st STREQUAL "pending" OR
+     NOT ap_alen EQUAL 2 OR
+     NOT ap_a0 STREQUAL "nbase-v3.1.0-windows-x64-setup.exe" OR
+     NOT ap_a0_sz EQUAL 4096 OR
+     NOT ap_a1 STREQUAL "nbase-v3.1.0-linux-x64.tar.gz" OR
+     NOT ap_a1_dl STREQUAL "https://github.com/N2FlowJS/nbase/releases/download/v3.1.0/nbase-v3.1.0-linux-x64.tar.gz" OR
      NOT af_as STREQUAL "custom-portable-archive.bin" OR
      NOT af_st STREQUAL "pending" OR
+     NOT af_alen EQUAL 1 OR
      NOT as_st STREQUAL "error" OR
      NOT as_er STREQUAL "no downloadable asset found in release json" OR
      NOT as_tag STREQUAL "" OR
      NOT as_dl STREQUAL "" OR
-     NOT as_sz EQUAL 0)
+     NOT as_sz EQUAL 0 OR
+     NOT as_alen EQUAL 0)
     message(FATAL_ERROR "Unexpected --auto-asset JSON (${OUT_AP} / ${OUT_AF} / ${OUT_AS})")
   endif()
 endif()
