@@ -495,15 +495,17 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
   std::string esc_org = json_escape(snap.organization);
   std::string esc_src = json_escape(snap.source);
   std::string esc_bin = json_escape(snap.bin_dir);
+  const int install_pct = compute_install_percent_int(snap.total_installed, snap.total_bins);
   std::printf(
       "{\"organization\":\"%s\",\"source\":\"%s\",\"bin_dir\":\"%s\",\"app_count\":%llu,"
-      "\"total_installed\":%llu,\"total_bins\":%llu,\"total_running\":%llu,\"apps\":[",
+      "\"total_installed\":%llu,\"total_bins\":%llu,\"install_percent\":%d,\"total_running\":%llu,\"apps\":[",
       esc_org.c_str(),
       esc_src.c_str(),
       esc_bin.c_str(),
       static_cast<unsigned long long>(snap.apps.size()),
       static_cast<unsigned long long>(snap.total_installed),
       static_cast<unsigned long long>(snap.total_bins),
+      install_pct,
       static_cast<unsigned long long>(snap.total_running));
   for (size_t i = 0U; i < snap.apps.size(); i++) {
     const auto &a = snap.apps[i];
@@ -671,7 +673,7 @@ void layout_win_controls(HWND hwnd) {
   if (g_win.btn_theme) {
     MoveWindow(g_win.btn_theme, w - 114, 22, 90, 26, TRUE);
   }
-  int y = 160;
+  int y = 192;
   for (size_t i = 0; i < g_win.btn_releases.size(); i++) {
     if (g_win.btn_releases[i]) {
       MoveWindow(g_win.btn_releases[i], w - 126, y + 24, 90, 28, TRUE);
@@ -740,7 +742,7 @@ void rebuild_release_buttons(HWND hwnd) {
   GetClientRect(hwnd, &rc);
   int w = rc.right - rc.left;
   if (w < 320) w = 320;
-  int y = 160;
+  int y = 192;
   for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
     const bool has_launch = !g_win.snap.apps[i].studio_path.empty();
     HWND db = nullptr;
@@ -816,21 +818,12 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
   nui::draw_stripe(hdc, w, p);
 
   RECT header = {0, 4, w, 68};
-  FillRect(hdc, &header, g_win.theme.br_surface);
-  RECT hline = {0, 68, w, 69};
-  HBRUSH br_bd = CreateSolidBrush(p.border);
-  FillRect(hdc, &hline, br_bd);
-  DeleteObject(br_bd);
+  nui::win32::draw_header(hdc, header, L"nhub \x2014 N2FlowJS Hub", L"Central Updater, SHA-256 Verifier & Launcher", g_win.theme);
 
   SetBkMode(hdc, TRANSPARENT);
-  HFONT oldf = reinterpret_cast<HFONT>(SelectObject(hdc, g_win.theme.font_title));
-  SetTextColor(hdc, p.accent_text);
-  TextOutW(hdc, 20, 14, L"nhub \x2014 N2FlowJS Hub", 19);
-  SelectObject(hdc, g_win.theme.font_mono);
-  SetTextColor(hdc, p.text_muted);
-  TextOutW(hdc, 20, 40, L"Central Updater, SHA-256 Verifier & Launcher", 44);
+  HFONT oldf = reinterpret_cast<HFONT>(SelectObject(hdc, g_win.theme.font_ui));
 
-  if (w >= 720) {
+  if (w >= 780) {
     RECT badge_rc = {w - 584, 22, w - 496, 48};
     nui::win32::draw_badge(hdc, badge_rc, L"READY", g_win.theme.font_bold, p, true);
   }
@@ -859,7 +852,13 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     DrawTextA(hdc, kpi_vals[k].c_str(), -1, &vrc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
   }
 
-  int y = 160;
+  RECT prog_rc = {20, 152, w - 20, 180};
+  nui::win32::draw_progress_bar(
+      hdc, prog_rc, L"Ecosystem Install Coverage",
+      compute_install_percent(g_win.snap.total_installed, g_win.snap.total_bins),
+      g_win.theme);
+
+  int y = 192;
   for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
     RECT card = {20, y, w - 20, y + 76};
     nui::win32::draw_card(hdc, card, p);
@@ -1181,7 +1180,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
       L"NHubStudioWindow",
       L"nhub \x2014 N2FlowJS Hub v" NHUB_VERSION_STR,
       WS_OVERLAPPEDWINDOW,
-      CW_USEDEFAULT, CW_USEDEFAULT, 780, 500,
+      CW_USEDEFAULT, CW_USEDEFAULT, 960, 560,
       nullptr, nullptr, hInst, nullptr);
   if (!hwnd) return 1;
   ShowWindow(hwnd, nShow);
@@ -1209,6 +1208,8 @@ struct GtkHubState {
   GtkWidget *kpi_running = nullptr;
   GtkWidget *kpi_source = nullptr;
   GtkWidget *kpi_installed = nullptr;
+  GtkWidget *install_prog_bar = nullptr;
+  GtkWidget *install_prog_val = nullptr;
   GtkWidget *release_card = nullptr;
   GtkWidget *release_label = nullptr;
   GtkWidget *release_next_btn = nullptr;
@@ -1327,6 +1328,14 @@ void populate_apps(GtkHubState *st) {
   if (st->kpi_running) gtk_label_set_text(GTK_LABEL(st->kpi_running), running_str.c_str());
   gtk_label_set_text(GTK_LABEL(st->kpi_source), st->snap.source.c_str());
   gtk_label_set_text(GTK_LABEL(st->kpi_installed), installed_str.c_str());
+#ifdef NHUB_HAS_NUI
+  if (st->install_prog_bar || st->install_prog_val) {
+    nui::gtk3::set_progress_bar(
+        st->install_prog_bar,
+        st->install_prog_val,
+        compute_install_percent(st->snap.total_installed, st->snap.total_bins));
+  }
+#endif
 
   for (const auto &app : st->snap.apps) {
     std::string heading = app.id + "  (" + app.repo + ")  :" + std::to_string(app.port);
@@ -1573,7 +1582,7 @@ int main(int argc, char **argv) {
 
   st.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   gtk_window_set_title(GTK_WINDOW(st.window), "nhub — N2FlowJS Hub v" NHUB_VERSION_STR);
-  gtk_window_set_default_size(GTK_WINDOW(st.window), 780, 480);
+  gtk_window_set_default_size(GTK_WINDOW(st.window), 960, 540);
   g_signal_connect(st.window, "destroy", G_CALLBACK(gtk_main_quit), nullptr);
 
   GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -1586,24 +1595,26 @@ int main(int argc, char **argv) {
   GtkWidget *right_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 #ifdef NHUB_HAS_NUI
   gtk_box_pack_start(GTK_BOX(right_box), nui::gtk3::make_badge("READY", true), FALSE, FALSE, 0);
-#endif
+  GtkWidget *rel_btn = nui::gtk3::make_secondary_button("Release JSON");
+  GtkWidget *sums_btn = nui::gtk3::make_secondary_button("Checksums");
+  GtkWidget *verify_btn = nui::gtk3::make_secondary_button("Verify File");
+  GtkWidget *reload_btn = nui::gtk3::make_secondary_button("Reload");
+  st.theme_btn = nui::gtk3::make_secondary_button("Dark");
+#else
   GtkWidget *rel_btn = gtk_button_new_with_label("Release JSON");
+  GtkWidget *sums_btn = gtk_button_new_with_label("Checksums");
+  GtkWidget *verify_btn = gtk_button_new_with_label("Verify File");
+  GtkWidget *reload_btn = gtk_button_new_with_label("Reload");
+  st.theme_btn = gtk_button_new_with_label("Dark");
+#endif
   g_signal_connect(rel_btn, "clicked", G_CALLBACK(on_load_release_json), &st);
   gtk_box_pack_start(GTK_BOX(right_box), rel_btn, FALSE, FALSE, 0);
-
-  GtkWidget *sums_btn = gtk_button_new_with_label("Checksums");
   g_signal_connect(sums_btn, "clicked", G_CALLBACK(on_load_checksums), &st);
   gtk_box_pack_start(GTK_BOX(right_box), sums_btn, FALSE, FALSE, 0);
-
-  GtkWidget *verify_btn = gtk_button_new_with_label("Verify File");
   g_signal_connect(verify_btn, "clicked", G_CALLBACK(on_verify_file), &st);
   gtk_box_pack_start(GTK_BOX(right_box), verify_btn, FALSE, FALSE, 0);
-
-  GtkWidget *reload_btn = gtk_button_new_with_label("Reload");
   g_signal_connect(reload_btn, "clicked", G_CALLBACK(on_reload_registry), &st);
   gtk_box_pack_start(GTK_BOX(right_box), reload_btn, FALSE, FALSE, 0);
-
-  st.theme_btn = gtk_button_new_with_label("Dark");
   g_signal_connect(st.theme_btn, "clicked", G_CALLBACK(on_toggle_theme), &st);
   gtk_box_pack_start(GTK_BOX(right_box), st.theme_btn, FALSE, FALSE, 0);
 
@@ -1639,6 +1650,13 @@ int main(int argc, char **argv) {
 #endif
   gtk_box_pack_start(GTK_BOX(body), kpi_row, FALSE, FALSE, 0);
 
+#ifdef NHUB_HAS_NUI
+  gtk_box_pack_start(
+      GTK_BOX(body),
+      nui::gtk3::make_progress_bar("Ecosystem Install Coverage", 0.0, &st.install_prog_bar, &st.install_prog_val),
+      FALSE, FALSE, 0);
+#endif
+
   st.apps_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
   gtk_box_pack_start(GTK_BOX(body), st.apps_box, TRUE, TRUE, 0);
 
@@ -1663,9 +1681,9 @@ int main(int argc, char **argv) {
     }
     gtk_box_pack_start(GTK_BOX(rrow), st.release_label, TRUE, TRUE, 0);
 #ifdef NHUB_HAS_NUI
-    st.release_next_btn = gtk_button_new_with_label("Next Asset");
+    st.release_next_btn = nui::gtk3::make_secondary_button("Next Asset");
     st.release_dl_btn = nui::gtk3::make_primary_button("Download");
-    st.release_sums_btn = gtk_button_new_with_label("SHA256SUMS");
+    st.release_sums_btn = nui::gtk3::make_secondary_button("SHA256SUMS");
     st.release_open_btn = nui::gtk3::make_primary_button("Open Release");
 #else
     st.release_next_btn = gtk_button_new_with_label("Next Asset");

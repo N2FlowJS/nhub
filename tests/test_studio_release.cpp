@@ -157,6 +157,13 @@ int main() {
   CHECK(!upd_rv.update_checked);
   CHECK(!upd_rv.update_available);
 
+  /* Install coverage percentage calculations */
+  CHECK(compute_install_percent_int(0U, 0U) == 0);
+  CHECK(compute_install_percent_int(1U, 4U) == 25);
+  CHECK(compute_install_percent_int(2U, 3U) == 67);
+  CHECK(compute_install_percent_int(5U, 5U) == 100);
+  CHECK(compute_install_percent_int(7U, 5U) == 100);
+
   std::remove(rel_path.c_str());
   std::remove(sums_path.c_str());
   std::remove(win_file.c_str());

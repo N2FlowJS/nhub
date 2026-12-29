@@ -195,16 +195,18 @@ if(NOT RC_RV_OK EQUAL 0)
   file(REMOVE_RECURSE "${RV_DIR}")
   message(FATAL_ERROR "nhub-studio release verify test failed (${RC_RV_OK}): ${ERR_RV_OK}")
 endif()
-if(NOT OUT_RV_OK MATCHES "\"tag\":\"v1\\.2\\.3\"" OR NOT OUT_RV_OK MATCHES "\"status\":\"verified\"" OR NOT OUT_RV_OK MATCHES "\"asset_size\":11")
+if(NOT OUT_RV_OK MATCHES "\"tag\":\"v1\\.2\\.3\"" OR NOT OUT_RV_OK MATCHES "\"status\":\"verified\"" OR NOT OUT_RV_OK MATCHES "\"asset_size\":11" OR NOT OUT_RV_OK MATCHES "\"install_percent\":[0-9]+")
   file(REMOVE_RECURSE "${RV_DIR}")
   message(FATAL_ERROR "Unexpected release verify JSON: ${OUT_RV_OK}")
 endif()
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON rv_pct ERROR_VARIABLE rv_jerr0 GET "${OUT_RV_OK}" install_percent)
   string(JSON rv_tag ERROR_VARIABLE rv_jerr1 GET "${OUT_RV_OK}" release tag)
   string(JSON rv_st ERROR_VARIABLE rv_jerr2 GET "${OUT_RV_OK}" release status)
   string(JSON rv_dl ERROR_VARIABLE rv_jerr3 GET "${OUT_RV_OK}" release download_url)
   string(JSON rv_cs ERROR_VARIABLE rv_jerr4 GET "${OUT_RV_OK}" release checksums_url)
-  if(rv_jerr1 OR rv_jerr2 OR rv_jerr3 OR rv_jerr4 OR
+  if(rv_jerr0 OR rv_jerr1 OR rv_jerr2 OR rv_jerr3 OR rv_jerr4 OR
+     rv_pct LESS 0 OR rv_pct GREATER 100 OR
      NOT rv_tag STREQUAL "v1.2.3" OR NOT rv_st STREQUAL "verified" OR
      NOT rv_dl STREQUAL "https://github.com/N2FlowJS/nbase/releases/download/v1.2.3/nbase-linux.tar.gz" OR
      NOT rv_cs STREQUAL "https://github.com/N2FlowJS/nbase/releases/download/v1.2.3/SHA256SUMS.txt")

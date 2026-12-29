@@ -87,6 +87,16 @@ inline std::string path_basename(const std::string &path) {
   return path.substr(pos + 1U);
 }
 
+inline double compute_install_percent(size_t installed, size_t total) {
+  if (total == 0U) return 0.0;
+  if (installed >= total) return 100.0;
+  return (static_cast<double>(installed) * 100.0) / static_cast<double>(total);
+}
+
+inline int compute_install_percent_int(size_t installed, size_t total) {
+  return static_cast<int>(compute_install_percent(installed, total) + 0.5);
+}
+
 inline void recompute_release_status(ReleaseViewState *rv) {
   if (!rv) return;
   if (!rv->actual_sha256.empty() && !rv->expected_sha256.empty()) {
