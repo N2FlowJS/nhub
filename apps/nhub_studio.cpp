@@ -616,6 +616,7 @@ constexpr int ID_BTN_OPEN_DOWNLOAD = 107;
 constexpr int ID_BTN_OPEN_CHECKSUMS = 108;
 constexpr int ID_BTN_NEXT_ASSET = 109;
 constexpr int ID_BTN_COPY_SHA256 = 110;
+constexpr int ID_CMB_APP_FILTER = 111;
 constexpr int ID_BTN_BASE = 200;
 constexpr int ID_BTN_LAUNCH_BASE = 300;
 constexpr int ID_BTN_DAEMON_BASE = 450;
@@ -630,8 +631,10 @@ struct WinState {
 #ifdef NHUB_HAS_NUI
   nui::win32::Win32Theme theme;
 #endif
+  AppFilterMode app_filter = AppFilterMode::ALL;
   std::string status_text = "Ready.";
   std::string status_tone = "neutral";
+  HWND cmb_app_filter = nullptr;
   HWND btn_release_json = nullptr;
   HWND btn_checksums = nullptr;
   HWND btn_verify = nullptr;
@@ -698,11 +701,15 @@ void layout_win_controls(HWND hwnd) {
   if (g_win.btn_theme) {
     MoveWindow(g_win.btn_theme, w - 114, 22, 90, 26, TRUE);
   }
+  if (g_win.cmb_app_filter) {
+    MoveWindow(g_win.cmb_app_filter, (w > 200) ? (w - 168) : 20, 154, 148, 120, TRUE);
+  }
   int y = 192;
+  int visible_count = 0;
   for (size_t i = 0; i < g_win.btn_releases.size(); i++) {
-    if (g_win.btn_releases[i]) {
-      MoveWindow(g_win.btn_releases[i], w - 126, y + 24, 90, 28, TRUE);
-    }
+    if (!g_win.btn_releases[i]) continue;
+    visible_count++;
+    MoveWindow(g_win.btn_releases[i], w - 126, y + 24, 90, 28, TRUE);
     const bool has_launch = (i < g_win.btn_launches.size() && g_win.btn_launches[i] != nullptr);
     if (has_launch) {
       MoveWindow(g_win.btn_launches[i], w - 216, y + 24, 82, 28, TRUE);
@@ -710,6 +717,9 @@ void layout_win_controls(HWND hwnd) {
     if (i < g_win.btn_daemons.size() && g_win.btn_daemons[i]) {
       MoveWindow(g_win.btn_daemons[i], w - (has_launch ? 298 : 208), y + 24, 74, 28, TRUE);
     }
+    y += 116;
+  }
+  if (visible_count == 0) {
     y += 116;
   }
   int rx = w - 36;
@@ -777,6 +787,12 @@ void rebuild_release_buttons(HWND hwnd) {
   if (w < 320) w = 320;
   int y = 192;
   for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
+    if (!app_matches_filter(g_win.snap.apps[i].installed_bins, g_win.snap.apps[i].port_open, g_win.app_filter)) {
+      g_win.btn_daemons.push_back(nullptr);
+      g_win.btn_launches.push_back(nullptr);
+      g_win.btn_releases.push_back(nullptr);
+      continue;
+    }
     const bool has_launch = !g_win.snap.apps[i].studio_path.empty();
     HWND db = nullptr;
     if (!g_win.snap.apps[i].daemon_path.empty() && !g_win.snap.apps[i].port_open) {
@@ -893,15 +909,23 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     DrawTextA(hdc, kpi_vals[k].c_str(), -1, &vrc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
   }
 
-  RECT prog_rc = {20, 152, w - 20, 180};
+  RECT prog_rc = {20, 152, (w > 220) ? (w - 180) : (w - 20), 180};
   nui::win32::draw_progress_bar(
       hdc, prog_rc, L"Ecosystem Install Coverage",
       compute_install_percent(g_win.snap.total_installed, g_win.snap.total_bins),
       g_win.theme);
 
   int y = 192;
-  if (g_win.snap.apps.empty()) {
-    const EmptyStateCopy ac = apps_empty_state_copy();
+  int visible_apps = 0;
+  for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
+    if (app_matches_filter(g_win.snap.apps[i].installed_bins, g_win.snap.apps[i].port_open, g_win.app_filter)) {
+      visible_apps++;
+    }
+  }
+  if (g_win.snap.apps.empty() || visible_apps == 0) {
+    const EmptyStateCopy ac = g_win.snap.apps.empty()
+                                  ? apps_empty_state_copy()
+                                  : filtered_apps_empty_state_copy(g_win.app_filter);
     RECT empty_rc = {20, y, w - 20, y + 102};
     std::wstring wt = utf8_to_wide(ac.title);
     std::wstring wd = utf8_to_wide(ac.description);
@@ -909,6 +933,9 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     y += 116;
   } else {
     for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
+      if (!app_matches_filter(g_win.snap.apps[i].installed_bins, g_win.snap.apps[i].port_open, g_win.app_filter)) {
+        continue;
+      }
       RECT card = {20, y, w - 20, y + 102};
       nui::win32::draw_card(hdc, card, p);
       const bool has_launch = !g_win.snap.apps[i].studio_path.empty();
@@ -1048,6 +1075,15 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       g_win.btn_theme = CreateWindowW(L"BUTTON", L"Dark", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                       0, 0, 90, 26, hwnd,
                                       reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_THEME)), nullptr, nullptr);
+      g_win.cmb_app_filter = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
+                                           0, 0, 148, 120, hwnd,
+                                           reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_CMB_APP_FILTER)), nullptr, nullptr);
+      if (g_win.cmb_app_filter) {
+        SendMessageW(g_win.cmb_app_filter, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"All Apps"));
+        SendMessageW(g_win.cmb_app_filter, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Installed Only"));
+        SendMessageW(g_win.cmb_app_filter, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Running Only"));
+        SendMessageW(g_win.cmb_app_filter, CB_SETCURSEL, 0, 0);
+      }
       rebuild_release_buttons(hwnd);
       layout_win_controls(hwnd);
       SetTimer(hwnd, ID_TIMER_REFRESH, 3000, nullptr);
@@ -1069,6 +1105,16 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_COMMAND: {
       int id = LOWORD(wp);
+      if (id == ID_CMB_APP_FILTER && HIWORD(wp) == CBN_SELCHANGE && g_win.cmb_app_filter) {
+        int sel = static_cast<int>(SendMessageW(g_win.cmb_app_filter, CB_GETCURSEL, 0, 0));
+        g_win.app_filter = parse_app_filter_index(sel);
+        g_win.status_text = std::string("Filter: ") + app_filter_label(g_win.app_filter) + ".";
+        g_win.status_tone = "neutral";
+        rebuild_release_buttons(hwnd);
+        layout_win_controls(hwnd);
+        InvalidateRect(hwnd, nullptr, TRUE);
+        return 0;
+      }
       if (id == ID_BTN_LOAD_RELEASE_JSON) {
         std::string rel_path;
         if (pick_open_file_win32(hwnd, L"Select GitHub Release JSON File",
@@ -1326,9 +1372,11 @@ namespace {
 
 struct GtkHubState {
   bool dark = false;
+  AppFilterMode app_filter = AppFilterMode::ALL;
   HubCliOptions opts;
   GtkWidget *window = nullptr;
   GtkWidget *theme_btn = nullptr;
+  GtkWidget *filter_combo = nullptr;
   GtkWidget *apps_box = nullptr;
   GtkWidget *kpi_count = nullptr;
   GtkWidget *kpi_running = nullptr;
@@ -1482,6 +1530,25 @@ void on_toggle_theme(GtkButton *, gpointer data) {
 
 void on_reload_registry(GtkButton *, gpointer data);
 
+void on_filter_changed(GtkComboBox *combo, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st || !combo) return;
+  st->app_filter = parse_app_filter_index(gtk_combo_box_get_active(combo));
+  populate_apps(st);
+  set_gtk_status(st, std::string("Filter: ") + app_filter_label(st->app_filter) + ".");
+}
+
+void on_show_all_apps(GtkButton *, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st) return;
+  st->app_filter = AppFilterMode::ALL;
+  if (st->filter_combo) {
+    gtk_combo_box_set_active(GTK_COMBO_BOX(st->filter_combo), 0);
+  } else {
+    populate_apps(st);
+  }
+}
+
 void populate_apps(GtkHubState *st) {
   GList *children = gtk_container_get_children(GTK_CONTAINER(st->apps_box));
   for (GList *it = children; it != nullptr; it = it->next) {
@@ -1519,7 +1586,12 @@ void populate_apps(GtkHubState *st) {
     gtk_box_pack_start(GTK_BOX(st->apps_box), empty_box, TRUE, TRUE, 0);
   }
 
+  size_t visible_apps = 0U;
   for (const auto &app : st->snap.apps) {
+    if (!app_matches_filter(app.installed_bins, app.port_open, st->app_filter)) {
+      continue;
+    }
+    visible_apps++;
     std::string heading = app.id + "  (" + app.repo + ")  :" + std::to_string(app.port);
 #ifdef NHUB_HAS_NUI
     GtkWidget *card = nui::gtk3::make_card(heading.c_str());
@@ -1587,6 +1659,17 @@ void populate_apps(GtkHubState *st) {
         FALSE, FALSE, 0);
 #endif
     gtk_box_pack_start(GTK_BOX(st->apps_box), card, FALSE, FALSE, 0);
+  }
+  if (!st->snap.apps.empty() && visible_apps == 0U) {
+    const EmptyStateCopy fc = filtered_apps_empty_state_copy(st->app_filter);
+#ifdef NHUB_HAS_NUI
+    GtkWidget *show_all_btn = nui::gtk3::make_secondary_button("Show All Apps");
+    g_signal_connect(show_all_btn, "clicked", G_CALLBACK(on_show_all_apps), st);
+    GtkWidget *empty_box = nui::gtk3::make_empty_state(fc.title, fc.description, show_all_btn);
+#else
+    GtkWidget *empty_box = gtk_label_new(fc.title);
+#endif
+    gtk_box_pack_start(GTK_BOX(st->apps_box), empty_box, TRUE, TRUE, 0);
   }
   gtk_widget_show_all(st->apps_box);
 }
@@ -1920,12 +2003,33 @@ int main(int argc, char **argv) {
 #endif
   gtk_box_pack_start(GTK_BOX(body), kpi_row, FALSE, FALSE, 0);
 
+  {
+    GtkWidget *cov_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
 #ifdef NHUB_HAS_NUI
-  gtk_box_pack_start(
-      GTK_BOX(body),
-      nui::gtk3::make_progress_bar("Ecosystem Install Coverage", 0.0, &st.install_prog_bar, &st.install_prog_val),
-      FALSE, FALSE, 0);
+    gtk_box_pack_start(
+        GTK_BOX(cov_row),
+        nui::gtk3::make_progress_bar("Ecosystem Install Coverage", 0.0, &st.install_prog_bar, &st.install_prog_val),
+        TRUE, TRUE, 0);
 #endif
+    static const char *const kFilterLabels[3] = {"All Apps", "Installed Only", "Running Only"};
+#ifdef NHUB_HAS_NUI
+    st.filter_combo = nui::gtk3::make_select(kFilterLabels, 3U, 0);
+#else
+    st.filter_combo = gtk_combo_box_text_new();
+    for (size_t fi = 0U; fi < 3U; fi++) {
+      gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(st.filter_combo), kFilterLabels[fi]);
+    }
+    gtk_combo_box_set_active(GTK_COMBO_BOX(st.filter_combo), 0);
+#endif
+    g_signal_connect(st.filter_combo, "changed", G_CALLBACK(on_filter_changed), &st);
+    GtkWidget *flt_lbl = gtk_label_new("Filter:");
+#ifdef NHUB_HAS_NUI
+    gtk_style_context_add_class(gtk_widget_get_style_context(flt_lbl), "nui-label");
+#endif
+    gtk_box_pack_end(GTK_BOX(cov_row), st.filter_combo, FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(cov_row), flt_lbl, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(body), cov_row, FALSE, FALSE, 0);
+  }
 
   st.apps_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
   gtk_box_pack_start(GTK_BOX(body), st.apps_box, TRUE, TRUE, 0);

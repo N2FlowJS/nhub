@@ -550,6 +550,42 @@ inline std::string format_release_sha256_block(const ReleaseViewState &rv) {
   return out;
 }
 
+enum class AppFilterMode {
+  ALL = 0,
+  INSTALLED = 1,
+  RUNNING = 2,
+};
+
+inline AppFilterMode parse_app_filter_index(int index) {
+  if (index == 1) return AppFilterMode::INSTALLED;
+  if (index == 2) return AppFilterMode::RUNNING;
+  return AppFilterMode::ALL;
+}
+
+inline const char *app_filter_label(AppFilterMode mode) {
+  if (mode == AppFilterMode::INSTALLED) return "Installed Only";
+  if (mode == AppFilterMode::RUNNING) return "Running Only";
+  return "All Apps";
+}
+
+inline bool app_matches_filter(size_t installed_bins, bool port_open, AppFilterMode mode) {
+  if (mode == AppFilterMode::INSTALLED) return installed_bins > 0U;
+  if (mode == AppFilterMode::RUNNING) return port_open;
+  return true;
+}
+
+inline EmptyStateCopy filtered_apps_empty_state_copy(AppFilterMode mode) {
+  if (mode == AppFilterMode::RUNNING) {
+    return {"No Running Services",
+            "Start an installed daemon below or switch filter to All Apps."};
+  }
+  if (mode == AppFilterMode::INSTALLED) {
+    return {"No Installed Apps Found",
+            "Set --bin-dir to your installed prefix or switch filter to All Apps."};
+  }
+  return apps_empty_state_copy();
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */

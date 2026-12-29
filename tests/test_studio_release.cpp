@@ -241,6 +241,30 @@ int main() {
   CHECK(format_release_sha256_block(meta_rv) == std::string("actual:   ") + lin_hex);
   CHECK(primary_sha256_for_copy(meta_rv) == lin_hex);
 
+  /* App filter mode helpers */
+  CHECK(parse_app_filter_index(-1) == AppFilterMode::ALL);
+  CHECK(parse_app_filter_index(0) == AppFilterMode::ALL);
+  CHECK(parse_app_filter_index(1) == AppFilterMode::INSTALLED);
+  CHECK(parse_app_filter_index(2) == AppFilterMode::RUNNING);
+  CHECK(parse_app_filter_index(99) == AppFilterMode::ALL);
+
+  CHECK(std::string(app_filter_label(AppFilterMode::ALL)) == "All Apps");
+  CHECK(std::string(app_filter_label(AppFilterMode::INSTALLED)) == "Installed Only");
+  CHECK(std::string(app_filter_label(AppFilterMode::RUNNING)) == "Running Only");
+
+  CHECK(app_matches_filter(0U, false, AppFilterMode::ALL));
+  CHECK(!app_matches_filter(0U, false, AppFilterMode::INSTALLED));
+  CHECK(app_matches_filter(2U, false, AppFilterMode::INSTALLED));
+  CHECK(!app_matches_filter(2U, false, AppFilterMode::RUNNING));
+  CHECK(app_matches_filter(0U, true, AppFilterMode::RUNNING));
+
+  const EmptyStateCopy fr = filtered_apps_empty_state_copy(AppFilterMode::RUNNING);
+  const EmptyStateCopy fi = filtered_apps_empty_state_copy(AppFilterMode::INSTALLED);
+  const EmptyStateCopy fa = filtered_apps_empty_state_copy(AppFilterMode::ALL);
+  CHECK(std::string(fr.title) == "No Running Services");
+  CHECK(std::string(fi.title) == "No Installed Apps Found");
+  CHECK(std::string(fa.title) == apps_empty_state_copy().title);
+
   std::remove(rel_path.c_str());
   std::remove(sums_path.c_str());
   std::remove(win_file.c_str());
