@@ -164,6 +164,26 @@ int main() {
   CHECK(compute_install_percent_int(5U, 5U) == 100);
   CHECK(compute_install_percent_int(7U, 5U) == 100);
 
+  /* Status tone & badge label mapping for nui toast/badge rendering */
+  CHECK(std::string(release_status_tone("verified")) == "ok");
+  CHECK(std::string(release_status_tone("mismatch")) == "err");
+  CHECK(std::string(release_status_tone("error")) == "err");
+  CHECK(std::string(release_status_tone("expected")) == "neutral");
+  CHECK(std::string(release_status_tone("hashed")) == "neutral");
+  CHECK(std::string(release_status_tone("pending")) == "neutral");
+  CHECK(std::string(release_status_tone("none")) == "neutral");
+
+  CHECK(std::string(release_status_badge_label("verified")) == "VERIFIED");
+  CHECK(std::string(release_status_badge_label("mismatch")) == "MISMATCH");
+  CHECK(std::string(release_status_badge_label("error")) == "ERROR");
+  CHECK(std::string(release_status_badge_label("expected")) == "EXPECTED");
+  CHECK(std::string(release_status_badge_label("hashed")) == "HASHED");
+  CHECK(std::string(release_status_badge_label("pending")) == "PENDING");
+  CHECK(std::string(release_status_badge_label("none")) == "IDLE");
+
+  CHECK(std::string(action_result_tone(true)) == "ok");
+  CHECK(std::string(action_result_tone(false)) == "err");
+
   std::remove(rel_path.c_str());
   std::remove(sums_path.c_str());
   std::remove(win_file.c_str());

@@ -548,6 +548,7 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
     std::string esc_cur = json_escape(rv->current_version);
     std::string esc_asset = json_escape(rv->asset);
     std::string esc_status = json_escape(rv->status);
+    std::string esc_tone = json_escape(release_status_tone(rv->status));
     std::string esc_exp = json_escape(rv->expected_sha256);
     std::string esc_act = json_escape(rv->actual_sha256);
     std::string esc_err = json_escape(rv->error);
@@ -558,7 +559,7 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
         ",\"release\":{\"tag\":\"%s\",\"current_version\":\"%s\",\"update_checked\":%s,\"update_available\":%s,"
         "\"asset\":\"%s\",\"asset_size\":%llu,"
         "\"draft\":%s,\"prerelease\":%s,\"expected_sha256\":\"%s\","
-        "\"actual_sha256\":\"%s\",\"status\":\"%s\",\"html_url\":\"%s\","
+        "\"actual_sha256\":\"%s\",\"status\":\"%s\",\"tone\":\"%s\",\"html_url\":\"%s\","
         "\"download_url\":\"%s\",\"checksums_url\":\"%s\",\"assets\":[",
         esc_tag.c_str(),
         esc_cur.c_str(),
@@ -571,6 +572,7 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
         esc_exp.c_str(),
         esc_act.c_str(),
         esc_status.c_str(),
+        esc_tone.c_str(),
         esc_url.c_str(),
         esc_dl.c_str(),
         esc_sums.c_str());
@@ -588,6 +590,15 @@ void print_hub_status_json(const HubSnapshot &snap, const ReleaseViewState *rv =
   }
   std::printf("}\n");
 }
+
+#ifdef NHUB_HAS_NUI
+nui_tone_t nui_tone_from_name(const char *tone) {
+  if (!tone) return NUI_TONE_NEUTRAL;
+  if (std::strcmp(tone, "ok") == 0) return NUI_TONE_OK;
+  if (std::strcmp(tone, "err") == 0) return NUI_TONE_ERR;
+  return NUI_TONE_NEUTRAL;
+}
+#endif
 
 }  // namespace
 
@@ -619,6 +630,7 @@ struct WinState {
   nui::win32::Win32Theme theme;
 #endif
   std::string status_text = "Ready.";
+  std::string status_tone = "neutral";
   HWND btn_release_json = nullptr;
   HWND btn_checksums = nullptr;
   HWND btn_verify = nullptr;
@@ -653,6 +665,15 @@ bool pick_open_file_win32(HWND hwnd, const wchar_t *title, const wchar_t *filter
   if (n <= 0 || narrow[0] == '\0') return false;
   *out_path = narrow;
   return true;
+}
+
+std::wstring utf8_to_wide(const std::string &s) {
+  if (s.empty()) return std::wstring();
+  int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+  if (n <= 1) return std::wstring();
+  std::wstring out(static_cast<size_t>(n - 1), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &out[0], n);
+  return out;
 }
 
 void layout_win_controls(HWND hwnd) {
@@ -900,8 +921,17 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     SelectObject(hdc, g_win.theme.font_bold);
     SetTextColor(hdc, p.accent_text);
     TextOutA(hdc, 36, y + 12, "Release & Checksum Verification", 31);
+    const char *rbadge_lbl = release_status_badge_label(g_win.release.status);
+    const char *rbadge_tone_str = release_status_tone(g_win.release.status);
+    if (w >= 460) {
+      RECT rbadge_rc = {284, y + 9, 380, y + 31};
+      std::wstring w_rbadge = utf8_to_wide(rbadge_lbl);
+      nui::win32::draw_badge_tone(
+          hdc, rbadge_rc, w_rbadge.c_str(), g_win.theme.font_bold, p,
+          nui_tone_from_name(rbadge_tone_str));
+    }
     SelectObject(hdc, g_win.theme.font_mono);
-    SetTextColor(hdc, g_win.release.status == "mismatch" || g_win.release.status == "error" ? RGB(200, 48, 48) : p.text);
+    SetTextColor(hdc, std::strcmp(rbadge_tone_str, "err") == 0 ? p.err_text : p.text);
     std::string rsum = format_release_summary(g_win.release);
     int rel_pad = 44 +
                   (g_win.btn_open_release != nullptr ? 116 : 0) +
@@ -914,18 +944,21 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
   }
   int h = rc.bottom - rc.top;
   if (h > 40) {
-    RECT ftr = {0, h - 26, w, h};
+    RECT ftr = {0, h - 30, w, h};
     FillRect(hdc, &ftr, g_win.theme.br_surface);
-    RECT fline = {0, h - 26, w, h - 25};
+    RECT fline = {0, h - 30, w, h - 29};
     HBRUSH br_f = CreateSolidBrush(p.border);
     FillRect(hdc, &fline, br_f);
     DeleteObject(br_f);
+    RECT toast_rc = {20, h - 27, (w > 240) ? (w - 220) : (w - 20), h - 3};
+    std::wstring w_status = utf8_to_wide(g_win.status_text);
+    nui::win32::draw_toast(
+        hdc, toast_rc, w_status.c_str(), g_win.theme,
+        nui_tone_from_name(g_win.status_tone.c_str()));
     SelectObject(hdc, g_win.theme.font_mono);
     SetTextColor(hdc, p.text_muted);
-    RECT sl_rc = {20, h - 24, (w > 240) ? (w - 220) : (w - 20), h - 2};
-    DrawTextA(hdc, g_win.status_text.c_str(), -1, &sl_rc, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     if (w >= 400) {
-      RECT sr_rc = {w - 210, h - 24, w - 20, h - 2};
+      RECT sr_rc = {w - 210, h - 27, w - 20, h - 3};
       DrawTextA(hdc, NHUB_COMPANY_NAME "  |  " NHUB_LICENSE_NAME, -1, &sr_rc,
                 DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     }
@@ -1000,8 +1033,10 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             g_win.status_text = "Loaded release " + g_win.release.tag + " (" + g_win.release.asset +
                                 ", " + std::to_string(g_win.release.asset_size) + " B).";
+            g_win.status_tone = release_status_tone(g_win.release.status);
           } else {
             g_win.status_text = "Release JSON failed: " + g_win.release.error;
+            g_win.status_tone = "err";
           }
           rebuild_release_buttons(hwnd);
           layout_win_controls(hwnd);
@@ -1018,8 +1053,10 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           if (load_checksums_into_release_state(sums_path, g_win.opts.asset_name, &g_win.release)) {
             g_win.status_text = "[" + g_win.release.status + "] " + g_win.release.asset +
                                 " expected=" + g_win.release.expected_sha256;
+            g_win.status_tone = release_status_tone(g_win.release.status);
           } else {
             g_win.status_text = "Checksums failed: " + g_win.release.error;
+            g_win.status_tone = "err";
           }
           rebuild_release_buttons(hwnd);
           layout_win_controls(hwnd);
@@ -1037,8 +1074,10 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                                        g_win.opts.checksums_path, &g_win.release)) {
             g_win.status_text = "[" + g_win.release.status + "] " + g_win.release.asset +
                                 " sha256=" + g_win.release.actual_sha256;
+            g_win.status_tone = release_status_tone(g_win.release.status);
           } else {
             g_win.status_text = "Verify failed: " + g_win.release.error;
+            g_win.status_tone = "err";
           }
           rebuild_release_buttons(hwnd);
           layout_win_controls(hwnd);
@@ -1050,6 +1089,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g_win.snap = load_hub_snapshot(g_win.opts.registry_path.c_str(), g_win.opts.bin_dir.c_str(), !g_win.opts.custom_bin_dir);
         g_win.release = load_release_view(g_win.opts);
         g_win.status_text = "Reloaded registry and probed localhost service ports.";
+        g_win.status_tone = "neutral";
         rebuild_release_buttons(hwnd);
         layout_win_controls(hwnd);
         InvalidateRect(hwnd, nullptr, TRUE);
@@ -1060,6 +1100,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         (void)nui::win32::open_url_safe(g_win.release.html_url.c_str());
 #endif
         g_win.status_text = "Opened release page in browser.";
+        g_win.status_tone = "neutral";
         InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
@@ -1068,6 +1109,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         (void)nui::win32::open_url_safe(g_win.release.download_url.c_str());
 #endif
         g_win.status_text = "Opened asset download URL in browser.";
+        g_win.status_tone = "neutral";
         InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
@@ -1076,12 +1118,14 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         (void)nui::win32::open_url_safe(g_win.release.checksums_url.c_str());
 #endif
         g_win.status_text = "Opened SHA256SUMS URL in browser.";
+        g_win.status_tone = "neutral";
         InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
       if (id == ID_BTN_NEXT_ASSET && cycle_next_release_asset(&g_win.release, g_win.opts.checksums_path)) {
         g_win.status_text = "Selected asset " + g_win.release.asset + " (" +
                             std::to_string(g_win.release.asset_size) + " B).";
+        g_win.status_tone = release_status_tone(g_win.release.status);
         rebuild_release_buttons(hwnd);
         layout_win_controls(hwnd);
         InvalidateRect(hwnd, nullptr, TRUE);
@@ -1094,6 +1138,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 #endif
         SetWindowTextW(g_win.btn_theme, g_win.dark ? L"Light" : L"Dark");
         g_win.status_text = g_win.dark ? "Switched to Dark theme." : "Switched to Light theme.";
+        g_win.status_tone = "neutral";
         InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
@@ -1105,6 +1150,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         (void)app;
 #endif
         g_win.status_text = "Opened " + app.id + " releases page.";
+        g_win.status_tone = "neutral";
         InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
@@ -1113,6 +1159,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         const auto &app = g_win.snap.apps[static_cast<size_t>(id - ID_BTN_LAUNCH_BASE)];
         bool ok = launch_executable_detached(app.studio_path);
         g_win.status_text = ok ? ("Launched " + app.studio_bin + ".") : ("Failed to launch " + app.studio_bin + ".");
+        g_win.status_tone = action_result_tone(ok);
         InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
@@ -1122,6 +1169,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         bool ok = launch_executable_detached(app.daemon_path);
         g_win.status_text = ok ? ("Started " + app.daemon_bin + " (probing :" + std::to_string(app.port) + ")...")
                                : ("Failed to start " + app.daemon_bin + ".");
+        g_win.status_tone = action_result_tone(ok);
         if (ok) {
           SetTimer(hwnd, ID_TIMER_QUICK_PROBE, 200, nullptr);
         }
@@ -1223,20 +1271,38 @@ struct GtkHubState {
   GtkWidget *install_prog_val = nullptr;
   GtkWidget *release_card = nullptr;
   GtkWidget *release_label = nullptr;
+  GtkWidget *release_badge_slot = nullptr;
   GtkWidget *release_next_btn = nullptr;
   GtkWidget *release_dl_btn = nullptr;
   GtkWidget *release_sums_btn = nullptr;
   GtkWidget *release_open_btn = nullptr;
-  GtkWidget *status_label = nullptr;
+  GtkWidget *status_toast_slot = nullptr;
   HubSnapshot snap;
   ReleaseViewState release;
   guint quick_timer_id = 0U;
 };
 
-void set_gtk_status(GtkHubState *st, const std::string &msg) {
-  if (st && st->status_label) {
-    gtk_label_set_text(GTK_LABEL(st->status_label), msg.c_str());
+void clear_gtk_container(GtkWidget *box) {
+  if (!box) return;
+  GList *children = gtk_container_get_children(GTK_CONTAINER(box));
+  for (GList *it = children; it != nullptr; it = it->next) {
+    gtk_widget_destroy(GTK_WIDGET(it->data));
   }
+  g_list_free(children);
+}
+
+void set_gtk_status(GtkHubState *st, const std::string &msg, const char *tone = "neutral") {
+  if (!st || !st->status_toast_slot) return;
+  clear_gtk_container(st->status_toast_slot);
+#ifdef NHUB_HAS_NUI
+  GtkWidget *toast = nui::gtk3::make_toast(msg.c_str(), nui_tone_from_name(tone));
+#else
+  (void)tone;
+  GtkWidget *toast = gtk_label_new(msg.c_str());
+  gtk_widget_set_halign(toast, GTK_ALIGN_START);
+#endif
+  gtk_box_pack_start(GTK_BOX(st->status_toast_slot), toast, TRUE, TRUE, 0);
+  gtk_widget_show_all(st->status_toast_slot);
 }
 
 void free_g_string(gpointer data, GClosure *) {
@@ -1280,7 +1346,9 @@ void on_launch_app(GtkButton *btn, gpointer data) {
   const char *exe = btn ? static_cast<const char *>(g_object_get_data(G_OBJECT(btn), "studio-path")) : nullptr;
   if (!exe || exe[0] == '\0') return;
   bool ok = launch_executable_detached(exe);
-  set_gtk_status(st, ok ? (std::string("Launched ") + exe + ".") : (std::string("Failed to launch ") + exe + "."));
+  set_gtk_status(st,
+                 ok ? (std::string("Launched ") + exe + ".") : (std::string("Failed to launch ") + exe + "."),
+                 action_result_tone(ok));
 }
 
 void populate_apps(GtkHubState *st);
@@ -1303,7 +1371,9 @@ void on_start_daemon(GtkButton *btn, gpointer data) {
   if (!exe || exe[0] == '\0') return;
   const std::string label = (bname && bname[0] != '\0') ? bname : exe;
   bool ok = launch_executable_detached(exe);
-  set_gtk_status(st, ok ? ("Started " + label + " (probing port)...") : ("Failed to start " + label + "."));
+  set_gtk_status(st,
+                 ok ? ("Started " + label + " (probing port)...") : ("Failed to start " + label + "."),
+                 action_result_tone(ok));
   if (ok && st) {
     if (st->quick_timer_id != 0U) {
       g_source_remove(st->quick_timer_id);
@@ -1368,7 +1438,10 @@ void populate_apps(GtkHubState *st) {
 
 #ifdef NHUB_HAS_NUI
     std::string port_lbl = ":" + std::to_string(app.port) + (app.port_open ? " ONLINE" : " OFFLINE");
-    gtk_box_pack_start(GTK_BOX(row), nui::gtk3::make_badge(port_lbl.c_str(), app.port_open), FALSE, FALSE, 0);
+    gtk_box_pack_start(
+        GTK_BOX(row),
+        nui::gtk3::make_badge_tone(port_lbl.c_str(), app.port_open ? NUI_TONE_OK : NUI_TONE_NEUTRAL),
+        FALSE, FALSE, 0);
     GtkWidget *btn = nui::gtk3::make_primary_button("Releases");
 #else
     GtkWidget *btn = gtk_button_new_with_label("Releases");
@@ -1419,6 +1492,23 @@ void populate_apps(GtkHubState *st) {
 
 void update_gtk_release_card(GtkHubState *st) {
   if (!st) return;
+  if (st->release_badge_slot) {
+    clear_gtk_container(st->release_badge_slot);
+    if (st->release.active) {
+      const char *blbl = release_status_badge_label(st->release.status);
+      const char *btone = release_status_tone(st->release.status);
+#ifdef NHUB_HAS_NUI
+      GtkWidget *badge = (std::strcmp(btone, "neutral") == 0)
+                             ? nui::gtk3::make_neutral_badge(blbl)
+                             : nui::gtk3::make_badge_tone(blbl, nui_tone_from_name(btone));
+#else
+      (void)btone;
+      GtkWidget *badge = gtk_label_new(blbl);
+#endif
+      gtk_box_pack_start(GTK_BOX(st->release_badge_slot), badge, FALSE, FALSE, 0);
+      gtk_widget_show_all(st->release_badge_slot);
+    }
+  }
   if (st->release_label) {
     std::string rsum = format_release_summary(st->release);
     gtk_label_set_text(GTK_LABEL(st->release_label), rsum.c_str());
@@ -1450,8 +1540,10 @@ void on_next_release_asset(GtkButton *, gpointer data) {
   auto *st = static_cast<GtkHubState *>(data);
   if (!st || !cycle_next_release_asset(&st->release, st->opts.checksums_path)) return;
   update_gtk_release_card(st);
-  set_gtk_status(st, "Selected asset " + st->release.asset + " (" +
-                         std::to_string(st->release.asset_size) + " B).");
+  set_gtk_status(st,
+                 "Selected asset " + st->release.asset + " (" +
+                     std::to_string(st->release.asset_size) + " B).",
+                 release_status_tone(st->release.status));
 }
 
 void on_load_release_json(GtkButton *, gpointer data) {
@@ -1484,10 +1576,12 @@ void on_load_release_json(GtkButton *, gpointer data) {
       }
       update_gtk_release_card(st);
       if (ok) {
-        set_gtk_status(st, "Loaded release " + st->release.tag + " (" + st->release.asset +
-                               ", " + std::to_string(st->release.asset_size) + " B).");
+        set_gtk_status(st,
+                       "Loaded release " + st->release.tag + " (" + st->release.asset +
+                           ", " + std::to_string(st->release.asset_size) + " B).",
+                       release_status_tone(st->release.status));
       } else {
-        set_gtk_status(st, "Release JSON failed: " + st->release.error);
+        set_gtk_status(st, "Release JSON failed: " + st->release.error, "err");
       }
     }
     if (fname) g_free(fname);
@@ -1512,10 +1606,12 @@ void on_load_checksums(GtkButton *, gpointer data) {
       bool ok = load_checksums_into_release_state(st->opts.checksums_path, st->opts.asset_name, &st->release);
       update_gtk_release_card(st);
       if (ok) {
-        set_gtk_status(st, "[" + st->release.status + "] " + st->release.asset +
-                               " expected=" + st->release.expected_sha256);
+        set_gtk_status(st,
+                       "[" + st->release.status + "] " + st->release.asset +
+                           " expected=" + st->release.expected_sha256,
+                       release_status_tone(st->release.status));
       } else {
-        set_gtk_status(st, "Checksums failed: " + st->release.error);
+        set_gtk_status(st, "Checksums failed: " + st->release.error, "err");
       }
     }
     if (fname) g_free(fname);
@@ -1541,10 +1637,12 @@ void on_verify_file(GtkButton *, gpointer data) {
                                                         st->opts.checksums_path, &st->release);
       update_gtk_release_card(st);
       if (ok) {
-        set_gtk_status(st, "[" + st->release.status + "] " + st->release.asset +
-                               " sha256=" + st->release.actual_sha256);
+        set_gtk_status(st,
+                       "[" + st->release.status + "] " + st->release.asset +
+                           " sha256=" + st->release.actual_sha256,
+                       release_status_tone(st->release.status));
       } else {
-        set_gtk_status(st, "Verify failed: " + st->release.error);
+        set_gtk_status(st, "Verify failed: " + st->release.error, "err");
       }
     }
     if (fname) g_free(fname);
@@ -1693,6 +1791,8 @@ int main(int argc, char **argv) {
     gtk_box_pack_start(GTK_BOX(st.release_card), rh, FALSE, FALSE, 0);
 #endif
     GtkWidget *rrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    st.release_badge_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_box_pack_start(GTK_BOX(rrow), st.release_badge_slot, FALSE, FALSE, 0);
     std::string rsum = format_release_summary(st.release);
     st.release_label = gtk_label_new(rsum.c_str());
     gtk_label_set_line_wrap(GTK_LABEL(st.release_label), TRUE);
@@ -1722,6 +1822,7 @@ int main(int argc, char **argv) {
     gtk_box_pack_end(GTK_BOX(rrow), st.release_next_btn, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(st.release_card), rrow, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(body), st.release_card, FALSE, FALSE, 0);
+    update_gtk_release_card(&st);
     if (!st.release.active) {
       gtk_widget_set_no_show_all(st.release_card, TRUE);
       gtk_widget_hide(st.release_card);
@@ -1733,17 +1834,14 @@ int main(int argc, char **argv) {
 #ifdef NHUB_HAS_NUI
   gtk_style_context_add_class(gtk_widget_get_style_context(ftr), "nui-surface-muted");
 #endif
-  st.status_label = gtk_label_new("Ready.");
-  gtk_widget_set_halign(st.status_label, GTK_ALIGN_START);
-#ifdef NHUB_HAS_NUI
-  gtk_style_context_add_class(gtk_widget_get_style_context(st.status_label), "nui-text-muted");
-#endif
+  st.status_toast_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  set_gtk_status(&st, "Ready.", "neutral");
   GtkWidget *ftr_dev = gtk_label_new(NHUB_COMPANY_NAME "  |  " NHUB_LICENSE_NAME);
   gtk_widget_set_halign(ftr_dev, GTK_ALIGN_END);
 #ifdef NHUB_HAS_NUI
   gtk_style_context_add_class(gtk_widget_get_style_context(ftr_dev), "nui-text-muted");
 #endif
-  gtk_box_pack_start(GTK_BOX(ftr), st.status_label, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(ftr), st.status_toast_slot, TRUE, TRUE, 0);
   gtk_box_pack_end(GTK_BOX(ftr), ftr_dev, FALSE, FALSE, 0);
   gtk_box_pack_end(GTK_BOX(root), ftr, FALSE, FALSE, 0);
 

@@ -97,6 +97,26 @@ inline int compute_install_percent_int(size_t installed, size_t total) {
   return static_cast<int>(compute_install_percent(installed, total) + 0.5);
 }
 
+inline const char *release_status_tone(const std::string &status) {
+  if (status == "verified") return "ok";
+  if (status == "mismatch" || status == "error") return "err";
+  return "neutral";
+}
+
+inline const char *release_status_badge_label(const std::string &status) {
+  if (status == "verified") return "VERIFIED";
+  if (status == "mismatch") return "MISMATCH";
+  if (status == "error") return "ERROR";
+  if (status == "expected") return "EXPECTED";
+  if (status == "hashed") return "HASHED";
+  if (status == "pending") return "PENDING";
+  return "IDLE";
+}
+
+inline const char *action_result_tone(bool ok) {
+  return ok ? "ok" : "err";
+}
+
 inline void recompute_release_status(ReleaseViewState *rv) {
   if (!rv) return;
   if (!rv->actual_sha256.empty() && !rv->expected_sha256.empty()) {
