@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Shared `nui` Collapsible SHA-256 Digest Accordion in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
+  - Added `ShaAccordionCopy` and `format_sha_accordion_copy()` in `apps/studio_release.hpp` (tested in `nhub_studio_release_suite`) summarizing digest count and verification status (`No digests`, `Expected (1)`, `Computed (1)`, `Verified (2)`, `Mismatch (2)`, `2 digests`).
+  - Wrapped the `SHA-256 Verification Digests` block in `release_sha_slot` using `nui::gtk3::make_accordion()` (with `gtk_expander_new()` fallback and `notify::expanded` label sync) on Linux GTK3 and `nui::win32::draw_accordion_header()` (with GDI fallback, dynamic layout shift, and `WM_LBUTTONDOWN` click hit-testing) on Windows Win32, preserving `Copy SHA-256` functionality and non-`nui` fallbacks.
 - **Shared `nui` Live Context Breadcrumbs in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
   - Added `HubBreadcrumbCopy` and `format_hub_breadcrumbs()` in `apps/studio_release.hpp` (tested in `nhub_studio_release_suite`) summarizing the active app filter scope, trimmed search query, or verified release tag/asset.
   - Integrated `nui::gtk3::make_breadcrumbs()` (with `GtkLabel` fallback) into Linux GTK3 `nhub-studio` (`breadcrumb_slot`) and `nui::win32::draw_breadcrumbs()` into Windows Win32 `nhub-studio`, auto-refreshing across filter chip/dropdown changes, live search, registry reloads, and release verification actions.

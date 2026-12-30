@@ -1353,6 +1353,38 @@ inline HubBreadcrumbCopy format_hub_breadcrumbs(
   return out;
 }
 
+struct ShaAccordionCopy {
+  std::string title;
+  std::string summary;
+  size_t digest_count = 0U;
+  bool expanded = false;
+};
+
+inline ShaAccordionCopy format_sha_accordion_copy(
+    bool expanded,
+    const ReleaseViewState &release) {
+  ShaAccordionCopy out;
+  out.expanded = expanded;
+  const bool has_exp = !release.expected_sha256.empty();
+  const bool has_act = !release.actual_sha256.empty();
+  out.digest_count = (has_exp ? 1U : 0U) + (has_act ? 1U : 0U);
+  if (out.digest_count == 0U) {
+    out.summary = "No digests";
+  } else if (release.status == "verified") {
+    out.summary = "Verified (" + std::to_string(out.digest_count) + ")";
+  } else if (release.status == "mismatch") {
+    out.summary = "Mismatch (" + std::to_string(out.digest_count) + ")";
+  } else if (out.digest_count == 2U) {
+    out.summary = "2 digests";
+  } else if (has_exp) {
+    out.summary = "Expected (1)";
+  } else {
+    out.summary = "Computed (1)";
+  }
+  out.title = "SHA-256 Verification Digests  [" + out.summary + "]";
+  return out;
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */

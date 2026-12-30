@@ -874,6 +874,7 @@ struct WinRowCheckDonePayload {
 struct WinState {
   bool dark = false;
   bool live_probe_enabled = true;
+  bool sha_expanded = false;
   bool install_busy = false;
   bool check_all_busy = false;
   bool busy_self_update = false;
@@ -981,6 +982,33 @@ inline void compute_win_app_chip_rects(RECT out_rc[3]) {
   }
 }
 #endif
+
+[[maybe_unused]] inline int win_sha_section_height(bool has_sha, bool expanded) {
+  if (!has_sha) return 0;
+  return expanded ? 104 : 34; /* 28px header + (4px gap + 66px code block) + 6px bottom gap */
+}
+
+inline int win_release_card_top_y() {
+  int y = 316;
+  for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
+    const auto &app = g_win.snap.apps[i];
+    if (!app_matches_query(app.installed_bins, app.port_open, g_win.app_filter,
+                           app.id, app.repo, app.description, app.port, g_win.search_query)) {
+      continue;
+    }
+    y += 132;
+  }
+  return y + 20;
+}
+
+inline RECT win_sha_accordion_header_rect(int client_w) {
+  const int y = win_release_card_top_y();
+  const ReleaseAlertCopy ralert = format_release_alert(g_win.release);
+  const int draw_y = y + 112 + (ralert.visible ? 60 : 0);
+  const int right = (client_w > 72) ? (client_w - 36) : 280;
+  RECT rc = {36, draw_y, right, draw_y + 28};
+  return rc;
+}
 
 void layout_win_controls(HWND hwnd) {
   RECT rc;
@@ -1103,14 +1131,20 @@ void layout_win_controls(HWND hwnd) {
     const ReleaseAlertCopy ralert = format_release_alert(g_win.release);
     int sha_top = y + (ralert.visible ? 172 : 112);
     int cw = (w > 160) ? 98 : 74;
-    MoveWindow(g_win.btn_copy_sha256, w - 36 - cw - 6, sha_top + 2, cw, 22, TRUE);
+    if (g_win.sha_expanded) {
+      ShowWindow(g_win.btn_copy_sha256, SW_SHOW);
+      MoveWindow(g_win.btn_copy_sha256, w - 36 - cw - 6, sha_top + 32 + 2, cw, 22, TRUE);
+    } else {
+      ShowWindow(g_win.btn_copy_sha256, SW_HIDE);
+    }
   }
   if (g_win.btn_asset_prev || g_win.btn_asset_next) {
     const ReleaseAlertCopy ralert = format_release_alert(g_win.release);
     const std::string sha_block = format_release_sha256_block(g_win.release);
     const ReleaseAssetPage apg = paginate_release_assets(
         g_win.release, g_win.asset_page, WinState::kWinAssetPageSize);
-    int tbl_y = y + 112 + (ralert.visible ? 60 : 0) + (!sha_block.empty() ? 72 : 0);
+    int tbl_y = y + 112 + (ralert.visible ? 60 : 0) +
+                win_sha_section_height(!sha_block.empty(), g_win.sha_expanded);
     int pg_y = tbl_y + 22 + static_cast<int>(apg.rows.size()) * 22 + 4;
     int bw = 64;
     if (g_win.btn_asset_next) {
@@ -1497,7 +1531,7 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
       rel_next_y += 60;
     }
     if (!sha_block.empty()) {
-      rel_next_y += 72;
+      rel_next_y += win_sha_section_height(true, g_win.sha_expanded);
     }
     const int rcard_h = (rel_next_y - y) + (asset_rows.empty() ? 8 : (62 + static_cast<int>(asset_rows.size()) * 22));
     RECT rcard = {20, y, w - 20, y + rcard_h};
@@ -1551,11 +1585,33 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
       draw_y += 60;
     }
     if (!sha_block.empty()) {
-      RECT sha_rc = {36, draw_y, w - 36, draw_y + 66};
-      std::wstring w_sha = utf8_to_wide(sha_block);
-      nui::win32::draw_code_block(
-          hdc, sha_rc, L"SHA-256 Verification Digests", w_sha.c_str(), g_win.theme);
-      draw_y += 72;
+      const ShaAccordionCopy sha_acc = format_sha_accordion_copy(g_win.sha_expanded, g_win.release);
+      RECT hdr_rc = {36, draw_y, w - 36, draw_y + 28};
+      std::wstring w_sum = utf8_to_wide(sha_acc.summary);
+#ifdef NHUB_HAS_NUI
+      nui::win32::draw_accordion_header(
+          hdc, hdr_rc, L"SHA-256 Verification Digests", g_win.sha_expanded, g_win.theme, w_sum.c_str());
+#else
+      HBRUSH hbr = CreateSolidBrush(RGB(238, 242, 246));
+      HPEN hpen = CreatePen(PS_SOLID, 1, RGB(203, 213, 225));
+      HGDIOBJ obr = SelectObject(hdc, hbr);
+      HGDIOBJ op = SelectObject(hdc, hpen);
+      Rectangle(hdc, hdr_rc.left, hdr_rc.top, hdr_rc.right, hdr_rc.bottom);
+      SelectObject(hdc, op);
+      SelectObject(hdc, obr);
+      DeleteObject(hpen);
+      DeleteObject(hbr);
+      std::wstring w_title = utf8_to_wide((g_win.sha_expanded ? "v  " : ">  ") + sha_acc.title);
+      RECT trc = {hdr_rc.left + 10, hdr_rc.top, hdr_rc.right - 10, hdr_rc.bottom};
+      DrawTextW(hdc, w_title.c_str(), -1, &trc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+#endif
+      if (g_win.sha_expanded) {
+        RECT sha_rc = {36, draw_y + 32, w - 36, draw_y + 98};
+        std::wstring w_sha = utf8_to_wide(sha_block);
+        nui::win32::draw_code_block(
+            hdc, sha_rc, L"SHA-256 Verification Digests", w_sha.c_str(), g_win.theme);
+      }
+      draw_y += win_sha_section_height(true, g_win.sha_expanded);
     }
     if (!asset_rows.empty() && w > 140) {
       const wchar_t *tbl_hdr[3] = {L"RELEASE ASSET", L"SIZE", L"STATE"};
@@ -2299,6 +2355,18 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           return 0;
         }
       }
+      if (g_win.release.active && !format_release_sha256_block(g_win.release).empty()) {
+        RECT crc;
+        GetClientRect(hwnd, &crc);
+        const RECT sha_hdr = win_sha_accordion_header_rect(crc.right - crc.left);
+        if (mx >= sha_hdr.left && mx <= sha_hdr.right &&
+            my >= sha_hdr.top && my <= sha_hdr.bottom) {
+          g_win.sha_expanded = !g_win.sha_expanded;
+          layout_win_controls(hwnd);
+          InvalidateRect(hwnd, nullptr, TRUE);
+          return 0;
+        }
+      }
       break;
     }
     case WM_DRAWITEM: {
@@ -2432,6 +2500,7 @@ namespace {
 struct GtkHubState {
   bool dark = false;
   bool live_probe_enabled = true;
+  bool sha_expanded = false;
   bool install_busy = false;
   bool check_all_busy = false;
   bool busy_self_update = false;
@@ -2578,6 +2647,14 @@ void on_open_release_checksums(GtkButton *, gpointer data) {
   if (!st || !nhub_valid_github_url(st->release.checksums_url.c_str())) return;
   on_open_releases(nullptr, const_cast<char *>(st->release.checksums_url.c_str()));
   set_gtk_status(st, "Opened SHA256SUMS URL in browser.");
+}
+
+void on_sha_accordion_expanded(GObject *obj, GParamSpec *, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st || !obj) return;
+  st->sha_expanded = (gtk_expander_get_expanded(GTK_EXPANDER(obj)) != FALSE);
+  const ShaAccordionCopy acc = format_sha_accordion_copy(st->sha_expanded, st->release);
+  gtk_expander_set_label(GTK_EXPANDER(obj), acc.title.c_str());
 }
 
 [[maybe_unused]] void on_copy_release_sha256(GtkButton *, gpointer data) {
@@ -3442,19 +3519,23 @@ void update_gtk_release_card(GtkHubState *st) {
     clear_gtk_container(st->release_sha_slot);
     const std::string sha_block = format_release_sha256_block(st->release);
     if (!sha_block.empty()) {
+      const ShaAccordionCopy acc = format_sha_accordion_copy(st->sha_expanded, st->release);
 #ifdef NHUB_HAS_NUI
       GtkWidget *copy_btn = nui::gtk3::make_button("Copy SHA-256", NUI_BTN_SECONDARY);
       g_signal_connect(copy_btn, "clicked", G_CALLBACK(on_copy_release_sha256), st);
-      gtk_box_pack_start(
-          GTK_BOX(st->release_sha_slot),
-          nui::gtk3::make_code_block("SHA-256 Verification Digests", sha_block.c_str(), copy_btn),
-          TRUE, TRUE, 0);
+      GtkWidget *code_blk =
+          nui::gtk3::make_code_block("SHA-256 Verification Digests", sha_block.c_str(), copy_btn);
+      GtkWidget *acc_w = nui::gtk3::make_accordion(acc.title.c_str(), code_blk, st->sha_expanded);
 #else
+      GtkWidget *acc_w = gtk_expander_new(acc.title.c_str());
+      gtk_expander_set_expanded(GTK_EXPANDER(acc_w), st->sha_expanded ? TRUE : FALSE);
       GtkWidget *lbl = gtk_label_new(sha_block.c_str());
       gtk_label_set_selectable(GTK_LABEL(lbl), TRUE);
       gtk_widget_set_halign(lbl, GTK_ALIGN_START);
-      gtk_box_pack_start(GTK_BOX(st->release_sha_slot), lbl, TRUE, TRUE, 0);
+      gtk_container_add(GTK_CONTAINER(acc_w), lbl);
 #endif
+      g_signal_connect(acc_w, "notify::expanded", G_CALLBACK(on_sha_accordion_expanded), st);
+      gtk_box_pack_start(GTK_BOX(st->release_sha_slot), acc_w, TRUE, TRUE, 0);
       gtk_widget_show_all(st->release_sha_slot);
     }
   }

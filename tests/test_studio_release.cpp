@@ -640,6 +640,41 @@ int main() {
     r_bc.asset = "nbase.tar.gz";
     const auto bc_asset = format_hub_breadcrumbs(AppFilterMode::ALL, "", &r_bc);
     CHECK(bc_asset.leaf_label == "Verify: nbase.tar.gz");
+
+    /* SHA-256 collapsible accordion copy formatting */
+    ReleaseViewState sha_rv;
+    const auto sha_empty = format_sha_accordion_copy(false, sha_rv);
+    CHECK(!sha_empty.expanded && sha_empty.digest_count == 0U);
+    CHECK(sha_empty.summary == "No digests");
+    CHECK(sha_empty.title.find("No digests") != std::string::npos);
+
+    sha_rv.active = true;
+    sha_rv.expected_sha256 = win_hex;
+    sha_rv.status = "expected";
+    const auto sha_exp = format_sha_accordion_copy(false, sha_rv);
+    CHECK(sha_exp.digest_count == 1U && sha_exp.summary == "Expected (1)");
+
+    sha_rv.expected_sha256.clear();
+    sha_rv.actual_sha256 = lin_hex;
+    sha_rv.status = "hashed";
+    const auto sha_act = format_sha_accordion_copy(true, sha_rv);
+    CHECK(sha_act.expanded && sha_act.digest_count == 1U && sha_act.summary == "Computed (1)");
+
+    sha_rv.expected_sha256 = win_hex;
+    sha_rv.actual_sha256 = win_hex;
+    sha_rv.status = "verified";
+    const auto sha_ver = format_sha_accordion_copy(true, sha_rv);
+    CHECK(sha_ver.digest_count == 2U && sha_ver.summary == "Verified (2)");
+    CHECK(sha_ver.title.find("Verified (2)") != std::string::npos);
+
+    sha_rv.actual_sha256 = lin_hex;
+    sha_rv.status = "mismatch";
+    const auto sha_mis = format_sha_accordion_copy(false, sha_rv);
+    CHECK(sha_mis.digest_count == 2U && sha_mis.summary == "Mismatch (2)");
+
+    sha_rv.status = "pending";
+    const auto sha_two = format_sha_accordion_copy(false, sha_rv);
+    CHECK(sha_two.digest_count == 2U && sha_two.summary == "2 digests");
   }
 
   std::remove(valid_reg.c_str());
