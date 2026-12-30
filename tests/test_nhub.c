@@ -628,6 +628,43 @@ static int test_app_installer_helpers(void) {
   CHECK(nhub_install_select_archive_asset(assets, 2U, false) == NULL);
   CHECK(nhub_install_select_archive_asset(assets, 2U, true) == NULL);
 
+  /* Multi-arch release selection matches host architecture cleanly */
+  nhub_release_asset_t multi_arch[2];
+  memset(multi_arch, 0, sizeof(multi_arch));
+  snprintf(multi_arch[0].name, sizeof(multi_arch[0].name), "nbase-1.0.0-Linux-aarch64.tar.gz");
+  snprintf(multi_arch[0].download_url, sizeof(multi_arch[0].download_url),
+           "https://github.com/N2FlowJS/nbase/releases/download/v1.0.0/nbase-1.0.0-Linux-aarch64.tar.gz");
+  snprintf(multi_arch[1].name, sizeof(multi_arch[1].name), "nbase-1.0.0-Linux-x86_64.tar.gz");
+  snprintf(multi_arch[1].download_url, sizeof(multi_arch[1].download_url),
+           "https://github.com/N2FlowJS/nbase/releases/download/v1.0.0/nbase-1.0.0-Linux-x86_64.tar.gz");
+  const nhub_release_asset_t *arch_pick = nhub_install_select_archive_asset(multi_arch, 2U, false);
+  CHECK(arch_pick != NULL);
+#if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64)
+  CHECK(strcmp(arch_pick->name, "nbase-1.0.0-Linux-aarch64.tar.gz") == 0);
+#else
+  CHECK(strcmp(arch_pick->name, "nbase-1.0.0-Linux-x86_64.tar.gz") == 0);
+#endif
+
+  /* Overlong install_dir (>1023 bytes) must be rejected without silent truncation */
+  nhub_registry_app_t nbase_app;
+  nhub_self_app_entry(&nbase_app);
+  char huge_dir[1100];
+  memset(huge_dir, 'a', sizeof(huge_dir) - 1U);
+  huge_dir[sizeof(huge_dir) - 1U] = '\0';
+  nhub_install_opts_t huge_iopts;
+  memset(&huge_iopts, 0, sizeof(huge_iopts));
+  huge_iopts.install_dir = huge_dir;
+  nhub_install_result_t huge_ires;
+  CHECK(!nhub_install_app_from_release(&nbase_app, &huge_iopts, &huge_ires));
+  CHECK(strstr(huge_ires.error, "too long") != NULL);
+
+  nhub_self_update_opts_t huge_sopts;
+  memset(&huge_sopts, 0, sizeof(huge_sopts));
+  huge_sopts.install_dir = huge_dir;
+  nhub_self_update_result_t huge_sres;
+  CHECK(!nhub_self_update(&huge_sopts, &huge_sres));
+  CHECK(strstr(huge_sres.error, "too long") != NULL);
+
   char pfx[512];
   CHECK(!nhub_install_default_prefix("../evil", pfx, sizeof(pfx)));
   CHECK(!nhub_install_download_dir("bad/id", pfx, sizeof(pfx)));

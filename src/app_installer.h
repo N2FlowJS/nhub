@@ -240,14 +240,26 @@ static inline const nhub_release_asset_t *nhub_install_select_archive_asset(
       continue;
     }
     int score = 0;
+#if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64)
+    const bool host_arm64 = true;
+#else
+    const bool host_arm64 = false;
+#endif
+    const bool asset_arm64 =
+        nhub_inst_contains_ci(a->name, "arm64") || nhub_inst_contains_ci(a->name, "aarch64");
+    const bool asset_x64 =
+        nhub_inst_contains_ci(a->name, "x86_64") || nhub_inst_contains_ci(a->name, "amd64") ||
+        nhub_inst_contains_ci(a->name, "x64") || nhub_inst_contains_ci(a->name, "win64");
     if (is_windows) {
       if (!nhub_inst_ends_with_ci(a->name, ".zip")) continue;
       score = 10;
       if (nhub_inst_contains_ci(a->name, "windows") || nhub_inst_contains_ci(a->name, "win64")) {
         score += 50;
       }
-      if (nhub_inst_contains_ci(a->name, "x86_64") || nhub_inst_contains_ci(a->name, "x64")) {
+      if (host_arm64 ? asset_arm64 : asset_x64) {
         score += 20;
+      } else if (host_arm64 ? asset_x64 : asset_arm64) {
+        score -= 5;
       }
     } else {
       if (!nhub_inst_ends_with_ci(a->name, ".tar.gz") && !nhub_inst_ends_with_ci(a->name, ".tgz")) {
@@ -255,8 +267,10 @@ static inline const nhub_release_asset_t *nhub_install_select_archive_asset(
       }
       score = 10;
       if (nhub_inst_contains_ci(a->name, "linux")) score += 50;
-      if (nhub_inst_contains_ci(a->name, "x86_64") || nhub_inst_contains_ci(a->name, "amd64")) {
+      if (host_arm64 ? asset_arm64 : asset_x64) {
         score += 20;
+      } else if (host_arm64 ? asset_x64 : asset_arm64) {
+        score -= 5;
       }
     }
     if (score > best_score) {
@@ -553,6 +567,10 @@ static inline bool nhub_install_app_from_release(
   out->target_bins = is_win ? app->windows_bin_count : app->linux_bin_count;
 
   if (opts && opts->install_dir && opts->install_dir[0] != '\0') {
+    if (strlen(opts->install_dir) >= sizeof(out->install_dir)) {
+      snprintf(out->error, sizeof(out->error), "install path too long");
+      return false;
+    }
     snprintf(out->install_dir, sizeof(out->install_dir), "%s", opts->install_dir);
   } else if (!nhub_install_default_prefix(app->id, out->install_dir, sizeof(out->install_dir))) {
     snprintf(out->error, sizeof(out->error), "cannot resolve default per-user install prefix");
@@ -723,14 +741,20 @@ static inline bool nhub_install_app_from_release(
 
   const bool prefer_strip = !nhub_inst_ends_with_ci(out->asset_name, ".zip");
   bool extracted = nhub_inst_extract_archive(archive_path, out->install_dir, prefer_strip);
-  if (!extracted || (out->target_bins > 0U && !nhub_probe_any_app_bin(app, out->bin_dir, is_win))) {
-    bool retry = nhub_inst_extract_archive(archive_path, out->install_dir, !prefer_strip);
-    if (retry) extracted = true;
+  bool has_bins = extracted && (out->target_bins == 0U || nhub_probe_any_app_bin(app, out->bin_dir, is_win));
+  if (!has_bins) {
+    if (nhub_inst_extract_archive(archive_path, out->install_dir, !prefer_strip)) {
+      extracted = true;
+      has_bins = (out->target_bins == 0U || nhub_probe_any_app_bin(app, out->bin_dir, is_win));
+    }
   }
   if (archive_downloaded) (void)remove(archive_path);
-  if (!extracted) {
+  if (!extracted || !has_bins) {
     nhub_inst_restore_backup_bins(app, out->bin_dir, is_win, backed_up);
-    snprintf(out->error, sizeof(out->error), "failed to extract %s via tar", out->asset_name);
+    snprintf(out->error, sizeof(out->error),
+             !extracted ? "failed to extract %.180s via tar"
+                        : "extracted %.180s missing expected binaries in bin/",
+             out->asset_name);
     return false;
   }
 
@@ -770,6 +794,10 @@ static inline bool nhub_self_update(
   out->target_bins = is_win ? self_app.windows_bin_count : self_app.linux_bin_count;
 
   if (opts && opts->install_dir && opts->install_dir[0] != '\0') {
+    if (strlen(opts->install_dir) >= sizeof(out->install_dir)) {
+      snprintf(out->error, sizeof(out->error), "install path too long");
+      return false;
+    }
     snprintf(out->install_dir, sizeof(out->install_dir), "%s", opts->install_dir);
   } else if (!nhub_self_default_install_dir(out->install_dir, sizeof(out->install_dir))) {
     snprintf(out->error, sizeof(out->error), "cannot resolve nhub install prefix");

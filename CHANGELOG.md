@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Missing-Binaries Rollback, Host-Arch Archive Selection & Prefix Bounds in Installer (`src/app_installer.h`, `tests/test_nhub.c`, `tests/test_nhub_cli.cmake`)**:
+  - Updated `nhub_install_app_from_release()` to verify that `nhub_probe_any_app_bin()` succeeds after extraction/retry when `target_bins > 0`, restoring `.old` backed-up executables via `nhub_inst_restore_backup_bins()` and returning an explicit error instead of succeeding with zero binaries if an archive lacks `bin/` executables.
+  - Added host-architecture-aware scoring (`aarch64`/`arm64` vs `x86_64`/`amd64`/`x64`) in `nhub_install_select_archive_asset()` and explicit `>= sizeof(out->install_dir)` length rejection in both `nhub_install_app_from_release()` and `nhub_self_update()`.
+  - Added unit and CLI regression tests covering multi-arch selection, overlong prefix rejection, and `.old` binary rollback on archives missing `bin/` executables (`nhub_suite`, `nhub_cli_smoke`).
+
 ### Added
 - **Shared `nui` 3-Step Self-Update Stepper in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
   - Added `SelfUpdateStepperState` and `format_self_update_stepper()` in `apps/studio_release.hpp` (tested in `nhub_studio_release_suite`) mapping `RowUpdatePhase`, `install_busy`, and `busy_self_update` to the 3-step `Check -> Verify SHA-256 -> Install / Restart` workflow (`0=PENDING, 1=ACTIVE, 2=DONE` matching `nui::*::StepState`).

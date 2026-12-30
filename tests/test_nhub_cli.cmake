@@ -1366,6 +1366,49 @@ if(NOT su_new_content STREQUAL "new-nhub-cli-9.9.9")
   file(REMOVE_RECURSE "${su_root}")
   message(FATAL_ERROR "nhub-cli self-update did not replace binary content: got '${su_new_content}'")
 endif()
+
+# 5. Archive missing expected binaries in bin/ fails safely AND restores prior binaries
+file(MAKE_DIRECTORY "${su_root}/empty_pkg/docs")
+file(WRITE "${su_root}/empty_pkg/docs/README.txt" "no binaries inside")
+if(WIN32)
+  set(bad_pkg_name "nhub-0.9.9-Windows-x64.zip")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${su_root}/${bad_pkg_name}" --format=zip docs WORKING_DIRECTORY "${su_root}/empty_pkg" RESULT_VARIABLE rc_btar)
+else()
+  set(bad_pkg_name "nhub-0.9.9-Linux-x86_64.tar.gz")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E tar czf "${su_root}/${bad_pkg_name}" docs WORKING_DIRECTORY "${su_root}/empty_pkg" RESULT_VARIABLE rc_btar)
+endif()
+if(NOT rc_btar EQUAL 0)
+  file(REMOVE_RECURSE "${su_root}")
+  message(FATAL_ERROR "failed to create missing-bin archive")
+endif()
+file(SHA256 "${su_root}/${bad_pkg_name}" bad_pkg_sha)
+file(SIZE "${su_root}/${bad_pkg_name}" bad_pkg_size)
+file(WRITE "${su_root}/release_nobin.json" "{\"tag_name\":\"v0.9.9\",\"assets\":[{\"name\":\"${bad_pkg_name}\",\"size\":${bad_pkg_size},\"browser_download_url\":\"https://github.com/N2FlowJS/nhub/releases/download/v0.9.9/${bad_pkg_name}\"}]}")
+file(WRITE "${su_root}/SHA256SUMS_nobin.txt" "${bad_pkg_sha}  ${bad_pkg_name}\n")
+execute_process(
+  COMMAND "${PROG}" self-update
+    --current-version 0.1.2
+    --dir "${su_root}/prefix"
+    --release-json "${su_root}/release_nobin.json"
+    --checksums "${su_root}/SHA256SUMS_nobin.txt"
+    --archive "${su_root}/${bad_pkg_name}"
+    --json
+  RESULT_VARIABLE rc_nobin
+  OUTPUT_VARIABLE out_nobin
+)
+if(rc_nobin EQUAL 0 OR NOT out_nobin MATCHES "\"status\":\"error\"" OR NOT out_nobin MATCHES "missing expected binaries")
+  file(REMOVE_RECURSE "${su_root}")
+  message(FATAL_ERROR "nhub-cli self-update should fail when archive lacks bin/ executables (${rc_nobin}): ${out_nobin}")
+endif()
+if(WIN32)
+  file(READ "${su_root}/prefix/bin/nhub-cli.exe" restored_content)
+else()
+  file(READ "${su_root}/prefix/bin/nhub-cli" restored_content)
+endif()
+if(NOT restored_content STREQUAL "new-nhub-cli-9.9.9")
+  file(REMOVE_RECURSE "${su_root}")
+  message(FATAL_ERROR "nhub-cli failed to restore backed-up binary on missing-bin archive: got '${restored_content}'")
+endif()
 file(REMOVE_RECURSE "${su_root}")
 
 file(REMOVE "${sample_file}" "${sums_file}")
