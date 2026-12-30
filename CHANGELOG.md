@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-30
+
 ### Added
 - **Per-Row Update Checking & Dedicated `nhub` Self-Update Row in `nhub-studio` (`src/app_installer.h`, `apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/`)**:
   - Added `nhub_release_check_result_t` and `nhub_check_app_release()` in `src/app_installer.h` (tested in `nhub_suite`) to fetch each repository's latest GitHub Release tag and compare against the detected local version without downloading full archives.
