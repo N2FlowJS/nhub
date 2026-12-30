@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added unit and CLI regression tests covering multi-arch selection, overlong prefix rejection, and `.old` binary rollback on archives missing `bin/` executables (`nhub_suite`, `nhub_cli_smoke`).
 
 ### Added
+- **Shared `nui` Keyboard Shortcut (`Kbd`) Hints & Accelerators in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
+  - Added `HubShortcutAction`, `HubShortcutHint`, `hub_shortcut_hint_count()`, `hub_shortcut_hints()`, `resolve_hub_shortcut()`, and `shortcut_target_filter()` in `apps/studio_release.hpp` (verified in `nhub_studio_release_suite`) supporting `Ctrl+R` / `F5` (reload registry), `Ctrl+U` (check all updates), `Ctrl+F` (focus search), `Ctrl+D` (toggle Light/Dark theme), and `Ctrl+1..3` (app filter modes).
+  - Integrated `nui::gtk3::make_kbd_group()` (with GTK label fallback) right-aligned on the breadcrumb row and window `"key-press-event"` handling in Linux GTK3 `nhub-studio`.
+  - Integrated `nui::win32::draw_kbd()` right-aligned in the footer toast strip (dynamically avoiding overlap with status text) and global `WM_KEYDOWN` shortcut dispatch in Windows Win32 `nhub-studio`.
+
 - **Shared `nui` Activity Spinners in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
   - Added `HubSpinnerCopy` and `format_row_spinner_copy()` in `apps/studio_release.hpp` (tested in `nhub_studio_release_suite`) mapping per-row `CHECKING`, `UPDATING`, and active install/self-update states to `Checking <id>...` / `Verifying <id> SHA-256...` labels.
   - Integrated `nui::gtk3::make_spinner()` (with `GtkSpinner` + `GtkLabel` fallback) on Linux GTK3 and `nui::win32::draw_spinner()` (driven by `ID_TIMER_SPINNER` 80 ms, auto-stopped when idle) on Windows Win32 across both the `nhub (This App)` self-update card and every managed app row during async checks and downloads.

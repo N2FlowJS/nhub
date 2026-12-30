@@ -12,6 +12,7 @@
 #endif
 #else
 #include <gtk/gtk.h>
+#include <gdk/gdkkeysyms.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #ifdef NHUB_HAS_NUI
@@ -1707,8 +1708,61 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     HBRUSH br_f = CreateSolidBrush(p.border);
     FillRect(hdc, &fline, br_f);
     DeleteObject(br_f);
-    RECT toast_rc = {20, h - 27, (w > 240) ? (w - 220) : (w - 20), h - 3};
+    int toast_right = (w > 240) ? (w - 220) : (w - 20);
     std::wstring w_status = utf8_to_wide(g_win.status_text);
+    if (w >= 960) {
+      SelectObject(hdc, g_win.theme.font_ui);
+      RECT sm = {0, 0, 0, 0};
+      DrawTextW(hdc, w_status.c_str(), -1, &sm, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+      const int kbd_min_left = 20 + (sm.right - sm.left) + 32;
+      int right_x = toast_right - 8;
+      const HubShortcutHint *hints = hub_shortcut_hints();
+      const size_t nhints = hub_shortcut_hint_count();
+      for (size_t idx = nhints; idx > 0U; --idx) {
+        const HubShortcutHint &sh = hints[idx - 1U];
+        const std::wstring wlbl = utf8_to_wide(sh.label);
+        SelectObject(hdc, g_win.theme.font_ui);
+        RECT lm = {0, 0, 0, 0};
+        DrawTextW(hdc, wlbl.c_str(), -1, &lm, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        const int lbl_w = lm.right - lm.left;
+        std::vector<std::wstring> wk;
+        std::vector<const wchar_t *> wp;
+        wk.reserve(sh.key_count);
+        wp.reserve(sh.key_count);
+        HFONT kf = g_win.theme.font_mono ? g_win.theme.font_mono : g_win.theme.font_ui;
+        int kbd_w = 0;
+        for (size_t ki = 0U; ki < sh.key_count; ++ki) {
+          if (ki > 0U) {
+            SelectObject(hdc, g_win.theme.font_ui);
+            RECT msep = {0, 0, 0, 0};
+            DrawTextW(hdc, L"+", -1, &msep, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+            kbd_w += (msep.right - msep.left) + 6;
+          }
+          wk.push_back(utf8_to_wide(sh.keys[ki]));
+          wp.push_back(wk.back().c_str());
+          SelectObject(hdc, kf);
+          RECT mk = {0, 0, 0, 0};
+          DrawTextW(hdc, wp.back(), -1, &mk, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+          int kw = (mk.right - mk.left) + 12;
+          if (kw < 20) kw = 20;
+          kbd_w += kw + ((ki + 1U < sh.key_count) ? 3 : 0);
+        }
+        const int total_w = kbd_w + 5 + lbl_w;
+        if (right_x - total_w < kbd_min_left) break;
+        RECT krc = {right_x - total_w, h - 26, right_x - total_w + kbd_w, h - 4};
+        nui::win32::draw_kbd(hdc, krc, wp.data(), wp.size(), g_win.theme, L"+");
+        SelectObject(hdc, g_win.theme.font_ui);
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, p.text_muted);
+        RECT lrc = {right_x - lbl_w, h - 26, right_x, h - 4};
+        DrawTextW(hdc, wlbl.c_str(), -1, &lrc, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        right_x -= (total_w + 12);
+      }
+      if (right_x < toast_right - 8) {
+        toast_right = right_x;
+      }
+    }
+    RECT toast_rc = {20, h - 27, toast_right, h - 3};
     nui::win32::draw_toast(
         hdc, toast_rc, w_status.c_str(), g_win.theme,
         nui_tone_from_name(g_win.status_tone.c_str()));
@@ -2571,6 +2625,31 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
 
   MSG msg;
   while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    if (msg.message == WM_KEYDOWN) {
+      const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+      const bool is_f5 = (msg.wParam == VK_F5);
+      if (ctrl || is_f5) {
+        const unsigned int key_code =
+            (msg.wParam >= '0' && msg.wParam <= 'Z') ? static_cast<unsigned int>(msg.wParam) : 0U;
+        const HubShortcutAction act = resolve_hub_shortcut(ctrl, key_code, is_f5);
+        if (act != HubShortcutAction::NONE) {
+          const int flt = shortcut_target_filter(act);
+          if (flt >= 0) {
+            apply_win_app_filter(hwnd, parse_app_filter_index(flt));
+          } else if (act == HubShortcutAction::RELOAD) {
+            SendMessageW(hwnd, WM_COMMAND, MAKEWPARAM(ID_BTN_RELOAD, 0), 0);
+          } else if (act == HubShortcutAction::CHECK_UPDATES) {
+            SendMessageW(hwnd, WM_COMMAND, MAKEWPARAM(ID_BTN_CHECK_ALL, 0), 0);
+          } else if (act == HubShortcutAction::TOGGLE_THEME) {
+            SendMessageW(hwnd, WM_COMMAND, MAKEWPARAM(ID_BTN_THEME, 0), 0);
+          } else if (act == HubShortcutAction::FOCUS_SEARCH && g_win.edt_search) {
+            SetFocus(g_win.edt_search);
+            SendMessageW(g_win.edt_search, EM_SETSEL, 0, -1);
+          }
+          continue;
+        }
+      }
+    }
     TranslateMessage(&msg);
     DispatchMessageW(&msg);
   }
@@ -4020,6 +4099,48 @@ int main(int argc, char **argv) {
   gtk_window_set_default_size(GTK_WINDOW(st.window), 1040, 680);
   set_gtk_window_icon(st.window);
   g_signal_connect(st.window, "destroy", G_CALLBACK(on_gtk_window_destroy), &st);
+  g_signal_connect(
+      st.window,
+      "key-press-event",
+      G_CALLBACK(+[](GtkWidget *, GdkEventKey *ev, gpointer data) -> gboolean {
+        auto *hst = static_cast<GtkHubState *>(data);
+        if (!hst || !ev) return FALSE;
+        const bool ctrl = (ev->state & GDK_CONTROL_MASK) != 0;
+        const bool is_f5 = (ev->keyval == GDK_KEY_F5);
+        if (!ctrl && !is_f5) return FALSE;
+        const unsigned int code = static_cast<unsigned int>(gdk_keyval_to_unicode(ev->keyval));
+        const HubShortcutAction act = resolve_hub_shortcut(ctrl, code, is_f5);
+        if (act == HubShortcutAction::NONE) return FALSE;
+        const int flt = shortcut_target_filter(act);
+        if (flt >= 0) {
+          if (hst->filter_combo) {
+            gtk_combo_box_set_active(GTK_COMBO_BOX(hst->filter_combo), flt);
+          } else {
+            hst->app_filter = parse_app_filter_index(flt);
+            populate_apps(hst);
+          }
+          return TRUE;
+        }
+        if (act == HubShortcutAction::RELOAD) {
+          on_reload_registry(nullptr, hst);
+          return TRUE;
+        }
+        if (act == HubShortcutAction::CHECK_UPDATES) {
+          on_check_all_updates(nullptr, hst);
+          return TRUE;
+        }
+        if (act == HubShortcutAction::TOGGLE_THEME) {
+          on_toggle_theme(nullptr, hst);
+          return TRUE;
+        }
+        if (act == HubShortcutAction::FOCUS_SEARCH && hst->search_entry) {
+          gtk_widget_grab_focus(hst->search_entry);
+          gtk_editable_select_region(GTK_EDITABLE(hst->search_entry), 0, -1);
+          return TRUE;
+        }
+        return FALSE;
+      }),
+      &st);
 
   GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   gtk_container_add(GTK_CONTAINER(st.window), root);
@@ -4077,10 +4198,34 @@ int main(int argc, char **argv) {
   gtk_container_set_border_width(GTK_CONTAINER(body), 16);
   gtk_box_pack_start(GTK_BOX(root), body, TRUE, TRUE, 0);
 
+  GtkWidget *bc_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
   st.breadcrumb_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_set_halign(st.breadcrumb_slot, GTK_ALIGN_START);
-  gtk_box_pack_start(GTK_BOX(body), st.breadcrumb_slot, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(bc_row), st.breadcrumb_slot, FALSE, FALSE, 0);
   update_gtk_breadcrumbs(&st);
+
+  GtkWidget *kbd_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+  const HubShortcutHint *kbd_hints = hub_shortcut_hints();
+  const size_t n_kbd = hub_shortcut_hint_count();
+  for (size_t i = 0U; i < n_kbd; ++i) {
+    GtkWidget *item = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+#ifdef NHUB_HAS_NUI
+    GtkWidget *kg = nui::gtk3::make_kbd_group(kbd_hints[i].keys, kbd_hints[i].key_count, "+");
+#else
+    std::string ktxt;
+    for (size_t ki = 0U; ki < kbd_hints[i].key_count; ++ki) {
+      if (ki > 0U) ktxt += "+";
+      ktxt += std::string("[") + kbd_hints[i].keys[ki] + "]";
+    }
+    GtkWidget *kg = gtk_label_new(ktxt.c_str());
+#endif
+    gtk_box_pack_start(GTK_BOX(item), kg, FALSE, FALSE, 0);
+    GtkWidget *hlbl = gtk_label_new(kbd_hints[i].label);
+    gtk_box_pack_start(GTK_BOX(item), hlbl, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(kbd_bar), item, FALSE, FALSE, 0);
+  }
+  gtk_box_pack_end(GTK_BOX(bc_row), kbd_bar, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(body), bc_row, FALSE, FALSE, 0);
 
   GtkWidget *kpi_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
   gtk_box_set_homogeneous(GTK_BOX(kpi_row), TRUE);

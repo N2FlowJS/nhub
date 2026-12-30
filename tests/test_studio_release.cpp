@@ -728,6 +728,30 @@ int main() {
 
     const auto sp_other = format_row_spinner_copy(RowUpdatePhase::IDLE, true, false, "nbase");
     CHECK(!sp_other.active);
+
+    /* Shared Kbd shortcut hint & resolver mapping */
+    const HubShortcutHint *hints = hub_shortcut_hints();
+    CHECK(hub_shortcut_hint_count() == 4U);
+    CHECK(hints != nullptr);
+    CHECK(std::strcmp(hints[0].label, "Reload") == 0);
+    CHECK(std::strcmp(hints[1].label, "Updates") == 0);
+    CHECK(std::strcmp(hints[2].label, "Search") == 0);
+    CHECK(std::strcmp(hints[3].label, "Theme") == 0);
+
+    CHECK(resolve_hub_shortcut(false, 'r', false) == HubShortcutAction::NONE);
+    CHECK(resolve_hub_shortcut(false, 0U, true) == HubShortcutAction::RELOAD);
+    CHECK(resolve_hub_shortcut(true, 'r', false) == HubShortcutAction::RELOAD);
+    CHECK(resolve_hub_shortcut(true, 'U', false) == HubShortcutAction::CHECK_UPDATES);
+    CHECK(resolve_hub_shortcut(true, 'f', false) == HubShortcutAction::FOCUS_SEARCH);
+    CHECK(resolve_hub_shortcut(true, 'D', false) == HubShortcutAction::TOGGLE_THEME);
+    CHECK(resolve_hub_shortcut(true, '1', false) == HubShortcutAction::FILTER_ALL);
+    CHECK(resolve_hub_shortcut(true, '2', false) == HubShortcutAction::FILTER_INSTALLED);
+    CHECK(resolve_hub_shortcut(true, '3', false) == HubShortcutAction::FILTER_RUNNING);
+    CHECK(resolve_hub_shortcut(true, '9', false) == HubShortcutAction::NONE);
+    CHECK(shortcut_target_filter(HubShortcutAction::FILTER_ALL) == 0);
+    CHECK(shortcut_target_filter(HubShortcutAction::FILTER_INSTALLED) == 1);
+    CHECK(shortcut_target_filter(HubShortcutAction::FILTER_RUNNING) == 2);
+    CHECK(shortcut_target_filter(HubShortcutAction::RELOAD) == -1);
   }
 
   std::remove(valid_reg.c_str());

@@ -1480,6 +1480,67 @@ inline HubSpinnerCopy format_row_spinner_copy(
   return out;
 }
 
+enum class HubShortcutAction {
+  NONE = 0,
+  RELOAD,
+  CHECK_UPDATES,
+  FOCUS_SEARCH,
+  TOGGLE_THEME,
+  FILTER_ALL,
+  FILTER_INSTALLED,
+  FILTER_RUNNING
+};
+
+struct HubShortcutHint {
+  const char *keys[2];
+  size_t key_count;
+  const char *label;
+};
+
+inline size_t hub_shortcut_hint_count() {
+  return 4U;
+}
+
+inline const HubShortcutHint *hub_shortcut_hints() {
+  static const HubShortcutHint kHints[4] = {
+      {{"Ctrl", "R"}, 2U, "Reload"},
+      {{"Ctrl", "U"}, 2U, "Updates"},
+      {{"Ctrl", "F"}, 2U, "Search"},
+      {{"Ctrl", "D"}, 2U, "Theme"},
+  };
+  return kHints;
+}
+
+inline HubShortcutAction resolve_hub_shortcut(
+    bool ctrl,
+    unsigned int key_code,
+    bool is_f5 = false) {
+  if (is_f5) return HubShortcutAction::RELOAD;
+  if (!ctrl) return HubShortcutAction::NONE;
+  if (key_code >= 'a' && key_code <= 'z') {
+    key_code -= static_cast<unsigned int>('a' - 'A');
+  }
+  switch (key_code) {
+    case 'R': return HubShortcutAction::RELOAD;
+    case 'U': return HubShortcutAction::CHECK_UPDATES;
+    case 'F': return HubShortcutAction::FOCUS_SEARCH;
+    case 'D': return HubShortcutAction::TOGGLE_THEME;
+    case '1': return HubShortcutAction::FILTER_ALL;
+    case '2': return HubShortcutAction::FILTER_INSTALLED;
+    case '3': return HubShortcutAction::FILTER_RUNNING;
+    default: return HubShortcutAction::NONE;
+  }
+}
+
+inline int shortcut_target_filter(HubShortcutAction action) {
+  switch (action) {
+    case HubShortcutAction::FILTER_ALL: return 0;
+    case HubShortcutAction::FILTER_INSTALLED: return 1;
+    case HubShortcutAction::FILTER_RUNNING: return 2;
+    default: return -1;
+  }
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */
