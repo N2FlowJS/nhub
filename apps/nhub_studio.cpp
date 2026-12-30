@@ -1,5 +1,6 @@
 #include "nhub.h"
 #include "studio_release.hpp"
+#include "../src/app_installer.h"
 #include "../src/app_probe.h"
 #include "../src/port_probe.h"
 
@@ -18,12 +19,15 @@
 #endif
 #endif
 
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <sys/stat.h>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -136,6 +140,27 @@ std::string resolve_app_bin_dir(const nhub_registry_app_t *a, const std::string 
   nhub_probe_resolve_app_bin_dir(
       a, primary_dir.c_str(), is_windows, allow_prefix_fallback, out, sizeof(out));
   return std::string(out);
+}
+
+bool lookup_registry_app_for_install(const std::string &registry_path,
+                                     const AppViewItem &item,
+                                     nhub_registry_app_t *out_app) {
+  if (!out_app || item.id.empty() || item.repo.empty()) return false;
+  std::memset(out_app, 0, sizeof(*out_app));
+  nhub_registry_t reg;
+  if (!registry_path.empty() && nhub_registry_load_file(registry_path.c_str(), &reg)) {
+    const nhub_registry_app_t *found = nhub_registry_find(&reg, item.id.c_str());
+    if (found) {
+      *out_app = *found;
+      nhub_registry_free(&reg);
+      return true;
+    }
+    nhub_registry_free(&reg);
+  }
+  std::snprintf(out_app->id, sizeof(out_app->id), "%s", item.id.c_str());
+  std::snprintf(out_app->repo, sizeof(out_app->repo), "%s", item.repo.c_str());
+  out_app->default_port = item.port;
+  return true;
 }
 
 HubSnapshot load_hub_snapshot(const char *registry_path = "registry/apps.json",
@@ -672,12 +697,21 @@ constexpr int ID_BTN_LIVE_PROBE_SWITCH = 116;
 constexpr int ID_BTN_BASE = 200;
 constexpr int ID_BTN_LAUNCH_BASE = 300;
 constexpr int ID_BTN_DAEMON_BASE = 450;
+constexpr int ID_BTN_INSTALL_BASE = 600;
 constexpr UINT_PTR ID_TIMER_REFRESH = 401;
 constexpr UINT_PTR ID_TIMER_QUICK_PROBE = 402;
+constexpr UINT WM_APP_INSTALL_DONE = WM_APP + 1;
+
+struct WinInstallDonePayload {
+  std::string app_id;
+  nhub_install_result_t result;
+};
 
 struct WinState {
   bool dark = false;
   bool live_probe_enabled = true;
+  bool install_busy = false;
+  std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
   HubCliOptions opts;
   HubSnapshot snap;
   ReleaseViewState release;
@@ -709,6 +743,7 @@ struct WinState {
   bool asset_can_next = false;
   static constexpr size_t kWinAssetPageSize = 3U;
   std::vector<HWND> btn_releases;
+  std::vector<HWND> btn_installs;
   std::vector<HWND> btn_launches;
   std::vector<HWND> btn_daemons;
 };
@@ -823,12 +858,19 @@ void layout_win_controls(HWND hwnd) {
     if (!g_win.btn_releases[i]) continue;
     visible_count++;
     MoveWindow(g_win.btn_releases[i], w - 126, y + 24, 90, 28, TRUE);
-    const bool has_launch = (i < g_win.btn_launches.size() && g_win.btn_launches[i] != nullptr);
-    if (has_launch) {
-      MoveWindow(g_win.btn_launches[i], w - 216, y + 24, 82, 28, TRUE);
+    int bx = w - 126;
+    if (i < g_win.btn_installs.size() && g_win.btn_installs[i]) {
+      bx -= 84;
+      MoveWindow(g_win.btn_installs[i], bx, y + 24, 78, 28, TRUE);
+      EnableWindow(g_win.btn_installs[i], g_win.install_busy ? FALSE : TRUE);
+    }
+    if (i < g_win.btn_launches.size() && g_win.btn_launches[i]) {
+      bx -= 88;
+      MoveWindow(g_win.btn_launches[i], bx, y + 24, 82, 28, TRUE);
     }
     if (i < g_win.btn_daemons.size() && g_win.btn_daemons[i]) {
-      MoveWindow(g_win.btn_daemons[i], w - (has_launch ? 298 : 208), y + 24, 74, 28, TRUE);
+      bx -= 80;
+      MoveWindow(g_win.btn_daemons[i], bx, y + 24, 74, 28, TRUE);
     }
     y += 116;
   }
@@ -886,6 +928,10 @@ void rebuild_release_buttons(HWND hwnd) {
     if (b) DestroyWindow(b);
   }
   g_win.btn_releases.clear();
+  for (HWND b : g_win.btn_installs) {
+    if (b) DestroyWindow(b);
+  }
+  g_win.btn_installs.clear();
   for (HWND b : g_win.btn_launches) {
     if (b) DestroyWindow(b);
   }
@@ -933,6 +979,7 @@ void rebuild_release_buttons(HWND hwnd) {
                            app.id, app.repo, app.description, app.port, g_win.search_query)) {
       g_win.btn_daemons.push_back(nullptr);
       g_win.btn_launches.push_back(nullptr);
+      g_win.btn_installs.push_back(nullptr);
       g_win.btn_releases.push_back(nullptr);
       continue;
     }
@@ -940,15 +987,21 @@ void rebuild_release_buttons(HWND hwnd) {
     HWND db = nullptr;
     if (!g_win.snap.apps[i].daemon_path.empty() && !g_win.snap.apps[i].port_open) {
       db = make_win_button(hwnd, L"Start", ID_BTN_DAEMON_BASE + static_cast<int>(i),
-                           w - (has_launch ? 298 : 208), y + 24, 74, 28);
+                           w - (has_launch ? 382 : 292), y + 24, 74, 28);
     }
     g_win.btn_daemons.push_back(db);
     HWND lb = nullptr;
     if (has_launch) {
       lb = make_win_button(hwnd, L"Launch", ID_BTN_LAUNCH_BASE + static_cast<int>(i),
-                           w - 216, y + 24, 82, 28);
+                           w - 298, y + 24, 82, 28);
     }
     g_win.btn_launches.push_back(lb);
+    const std::wstring w_inst_lbl =
+        utf8_to_wide(app_install_button_label(app.installed_bins, app.target_bins));
+    HWND ib = make_win_button(hwnd, w_inst_lbl.c_str(), ID_BTN_INSTALL_BASE + static_cast<int>(i),
+                              w - 210, y + 24, 78, 28);
+    if (ib && g_win.install_busy) EnableWindow(ib, FALSE);
+    g_win.btn_installs.push_back(ib);
     HWND b = make_win_button(hwnd, L"Releases", ID_BTN_BASE + static_cast<int>(i),
                              w - 126, y + 24, 90, 28);
     g_win.btn_releases.push_back(b);
@@ -1102,7 +1155,7 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
       nui::win32::draw_card(hdc, card, p);
       const bool has_launch = !app.studio_path.empty();
       const bool has_start = (!app.daemon_path.empty() && !app.port_open);
-      int right_pad = 140 + (has_launch ? 90 : 0) + (has_start ? 82 : 0);
+      int right_pad = 224 + (has_launch ? 90 : 0) + (has_start ? 82 : 0);
       int dright = (w > right_pad + 96) ? (w - right_pad) : (w - 36);
       const AppListItemCopy item = format_app_list_item(
           app.id, app.repo, app.port, app.port_open, app.installed_bins, app.target_bins,
@@ -1599,7 +1652,60 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
+      if (id >= ID_BTN_INSTALL_BASE &&
+          static_cast<size_t>(id - ID_BTN_INSTALL_BASE) < g_win.snap.apps.size()) {
+        if (g_win.install_busy) return 0;
+        const AppViewItem app = g_win.snap.apps[static_cast<size_t>(id - ID_BTN_INSTALL_BASE)];
+        nhub_registry_app_t reg_app;
+        if (!lookup_registry_app_for_install(g_win.opts.registry_path, app, &reg_app)) {
+          g_win.status_text = "Cannot resolve registry entry for " + app.id + ".";
+          g_win.status_tone = "err";
+          InvalidateRect(hwnd, nullptr, TRUE);
+          return 0;
+        }
+        g_win.install_busy = true;
+        for (HWND b : g_win.btn_installs) {
+          if (b) EnableWindow(b, FALSE);
+        }
+        g_win.status_text = "Downloading & verifying " + app.id + " from GitHub Releases...";
+        g_win.status_tone = "neutral";
+        InvalidateRect(hwnd, nullptr, TRUE);
+
+        auto alive = g_win.alive;
+        std::thread([hwnd, alive, reg_app, app_id = app.id]() {
+          nhub_install_opts_t iopts;
+          std::memset(&iopts, 0, sizeof(iopts));
+          iopts.is_windows = true;
+          auto *payload = new WinInstallDonePayload();
+          payload->app_id = app_id;
+          (void)nhub_install_app_from_release(&reg_app, &iopts, &payload->result);
+          if (alive && alive->load()) {
+            if (!PostMessageW(hwnd, WM_APP_INSTALL_DONE, 0, reinterpret_cast<LPARAM>(payload))) {
+              delete payload;
+            }
+          } else {
+            delete payload;
+          }
+        }).detach();
+        return 0;
+      }
       break;
+    }
+    case WM_APP_INSTALL_DONE: {
+      std::unique_ptr<WinInstallDonePayload> payload(reinterpret_cast<WinInstallDonePayload *>(lp));
+      g_win.install_busy = false;
+      if (payload) {
+        const auto &r = payload->result;
+        g_win.snap = load_hub_snapshot(
+            g_win.opts.registry_path.c_str(), g_win.opts.bin_dir.c_str(), !g_win.opts.custom_bin_dir);
+        g_win.status_text = format_app_install_status(
+            payload->app_id, r.ok, r.tag, r.installed_bins, r.target_bins, r.install_dir, r.error);
+        g_win.status_tone = action_result_tone(r.ok);
+      }
+      rebuild_release_buttons(hwnd);
+      layout_win_controls(hwnd);
+      InvalidateRect(hwnd, nullptr, TRUE);
+      return 0;
     }
 #ifdef NHUB_HAS_NUI
     case WM_CTLCOLOREDIT: {
@@ -1659,7 +1765,8 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           ID_BTN_COPY_SHA256,
           ID_BTN_BASE,
           ID_BTN_LAUNCH_BASE,
-          ID_BTN_DAEMON_BASE);
+          ID_BTN_DAEMON_BASE,
+          ID_BTN_INSTALL_BASE);
       const nui_button_variant_t variant =
           is_primary_studio_button_role(role) ? NUI_BTN_PRIMARY : NUI_BTN_SECONDARY;
       nui::win32::draw_button(dis->hDC, dis->rcItem, wtxt, variant, g_win.theme,
@@ -1675,6 +1782,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     }
     case WM_DESTROY:
+      if (g_win.alive) g_win.alive->store(false);
       KillTimer(hwnd, ID_TIMER_REFRESH);
       KillTimer(hwnd, ID_TIMER_QUICK_PROBE);
 #ifdef NHUB_HAS_NUI
@@ -1718,11 +1826,19 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
   g_win.search_query = opts.search_query;
   g_win.snap = load_hub_snapshot(g_win.opts.registry_path.c_str(), g_win.opts.bin_dir.c_str(), !g_win.opts.custom_bin_dir);
   g_win.release = load_release_view(g_win.opts);
+  g_win.alive = std::make_shared<std::atomic<bool>>(true);
+  HICON hicon_big = static_cast<HICON>(LoadImageW(
+      hInst, MAKEINTRESOURCEW(1), IMAGE_ICON,
+      GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
+  HICON hicon_small = static_cast<HICON>(LoadImageW(
+      hInst, MAKEINTRESOURCEW(1), IMAGE_ICON,
+      GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
   WNDCLASSW wc = {};
   wc.lpfnWndProc = hub_wndproc;
   wc.hInstance = hInst;
   wc.lpszClassName = L"NHubStudioWindow";
   wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+  wc.hIcon = hicon_big ? hicon_big : LoadIconW(hInst, MAKEINTRESOURCEW(1));
   RegisterClassW(&wc);
 
   HWND hwnd = CreateWindowW(
@@ -1732,6 +1848,12 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
       CW_USEDEFAULT, CW_USEDEFAULT, 960, 904,
       nullptr, nullptr, hInst, nullptr);
   if (!hwnd) return 1;
+  if (hicon_big) {
+    SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hicon_big));
+  }
+  if (hicon_small) {
+    SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hicon_small));
+  }
   ShowWindow(hwnd, nShow);
   UpdateWindow(hwnd);
 
@@ -1750,6 +1872,8 @@ namespace {
 struct GtkHubState {
   bool dark = false;
   bool live_probe_enabled = true;
+  bool install_busy = false;
+  std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
   AppFilterMode app_filter = AppFilterMode::ALL;
   std::string search_query;
   HubCliOptions opts;
@@ -1893,7 +2017,99 @@ void on_launch_app(GtkButton *btn, gpointer data) {
                  action_result_tone(ok));
 }
 
+void set_gtk_window_icon(GtkWidget *win) {
+  if (!win) return;
+  char exe_dir[1024];
+  std::vector<std::string> candidates;
+  if (nhub_probe_executable_dir(exe_dir, sizeof(exe_dir))) {
+    candidates.push_back(std::string(exe_dir) + "/../share/icons/hicolor/256x256/apps/nhub.png");
+    candidates.push_back(std::string(exe_dir) + "/../assets/nhub-256.png");
+    candidates.push_back(std::string(exe_dir) + "/assets/nhub-256.png");
+  }
+  candidates.emplace_back("assets/nhub-256.png");
+  candidates.emplace_back("/usr/local/share/icons/hicolor/256x256/apps/nhub.png");
+  candidates.emplace_back("/usr/share/icons/hicolor/256x256/apps/nhub.png");
+  for (const auto &path : candidates) {
+    if (is_regular_file_path(path)) {
+      if (gtk_window_set_icon_from_file(GTK_WINDOW(win), path.c_str(), nullptr)) {
+        return;
+      }
+    }
+  }
+  gtk_window_set_icon_name(GTK_WINDOW(win), "nhub");
+}
+
+struct GtkInstallDonePayload {
+  GtkHubState *st = nullptr;
+  std::shared_ptr<std::atomic<bool>> alive;
+  std::string app_id;
+  nhub_install_result_t result;
+};
+
 size_t populate_apps(GtkHubState *st);
+
+gboolean on_gtk_install_done(gpointer data) {
+  std::unique_ptr<GtkInstallDonePayload> payload(static_cast<GtkInstallDonePayload *>(data));
+  if (!payload || !payload->alive || !payload->alive->load() || !payload->st) {
+    return G_SOURCE_REMOVE;
+  }
+  GtkHubState *st = payload->st;
+  st->install_busy = false;
+  st->snap = load_hub_snapshot(
+      st->opts.registry_path.c_str(), st->opts.bin_dir.c_str(), !st->opts.custom_bin_dir);
+  populate_apps(st);
+  const auto &r = payload->result;
+  set_gtk_status(
+      st,
+      format_app_install_status(
+          payload->app_id, r.ok, r.tag, r.installed_bins, r.target_bins, r.install_dir, r.error),
+      action_result_tone(r.ok));
+  return G_SOURCE_REMOVE;
+}
+
+void on_install_app(GtkButton *btn, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st || !btn || st->install_busy) return;
+  const char *app_id_c = static_cast<const char *>(g_object_get_data(G_OBJECT(btn), "app-id"));
+  if (!app_id_c || app_id_c[0] == '\0') return;
+
+  const AppViewItem *found = nullptr;
+  for (const auto &a : st->snap.apps) {
+    if (a.id == app_id_c) {
+      found = &a;
+      break;
+    }
+  }
+  if (!found) return;
+
+  nhub_registry_app_t reg_app;
+  if (!lookup_registry_app_for_install(st->opts.registry_path, *found, &reg_app)) {
+    set_gtk_status(st, "Cannot resolve registry entry for " + found->id + ".", "err");
+    return;
+  }
+
+  st->install_busy = true;
+  set_gtk_status(st, "Downloading & verifying " + found->id + " from GitHub Releases...", "neutral");
+  populate_apps(st);
+
+  auto alive = st->alive;
+  std::string app_id = found->id;
+  std::thread([st, alive, reg_app, app_id]() {
+    nhub_install_opts_t iopts;
+    std::memset(&iopts, 0, sizeof(iopts));
+    iopts.is_windows = false;
+    auto *payload = new GtkInstallDonePayload();
+    payload->st = st;
+    payload->alive = alive;
+    payload->app_id = app_id;
+    (void)nhub_install_app_from_release(&reg_app, &iopts, &payload->result);
+    if (alive && alive->load()) {
+      g_idle_add(on_gtk_install_done, payload);
+    } else {
+      delete payload;
+    }
+  }).detach();
+}
 
 gboolean on_quick_probe_timer(gpointer data) {
   auto *st = static_cast<GtkHubState *>(data);
@@ -2104,6 +2320,17 @@ size_t populate_apps(GtkHubState *st) {
                           g_strdup(app.releases_url.c_str()), free_g_string,
                           static_cast<GConnectFlags>(0));
     gtk_box_pack_end(GTK_BOX(row), btn, FALSE, FALSE, 0);
+
+    const char *inst_lbl = app_install_button_label(app.installed_bins, app.target_bins);
+#ifdef NHUB_HAS_NUI
+    GtkWidget *ibtn = nui::gtk3::make_button(inst_lbl, NUI_BTN_PRIMARY);
+#else
+    GtkWidget *ibtn = gtk_button_new_with_label(inst_lbl);
+#endif
+    g_object_set_data_full(G_OBJECT(ibtn), "app-id", g_strdup(app.id.c_str()), g_free);
+    gtk_widget_set_sensitive(ibtn, st->install_busy ? FALSE : TRUE);
+    g_signal_connect(ibtn, "clicked", G_CALLBACK(on_install_app), st);
+    gtk_box_pack_end(GTK_BOX(row), ibtn, FALSE, FALSE, 0);
 
     if (!app.studio_path.empty()) {
 #ifdef NHUB_HAS_NUI
@@ -2556,6 +2783,12 @@ void on_gtk_live_probe_toggled(GtkToggleButton *btn, gpointer data) {
 }
 #endif
 
+void on_gtk_window_destroy(GtkWidget *, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (st && st->alive) st->alive->store(false);
+  gtk_main_quit();
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -2592,7 +2825,8 @@ int main(int argc, char **argv) {
   st.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   gtk_window_set_title(GTK_WINDOW(st.window), "nhub — N2FlowJS Hub v" NHUB_VERSION_STR);
   gtk_window_set_default_size(GTK_WINDOW(st.window), 960, 540);
-  g_signal_connect(st.window, "destroy", G_CALLBACK(gtk_main_quit), nullptr);
+  set_gtk_window_icon(st.window);
+  g_signal_connect(st.window, "destroy", G_CALLBACK(on_gtk_window_destroy), &st);
 
   GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   gtk_container_add(GTK_CONTAINER(st.window), root);

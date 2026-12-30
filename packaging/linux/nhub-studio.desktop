@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=nhub Studio
+Comment=N2FlowJS Central Updater, SHA-256 Verifier & Application Launcher
+Exec=nhub-studio
+Icon=nhub
+Terminal=false
+StartupWMClass=nhub-studio
+Categories=Development;System;Utility;

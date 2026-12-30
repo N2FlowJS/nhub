@@ -79,6 +79,12 @@ jobs:
           Compress-Archive -Path $stage -DestinationPath "dist-win64\nhub-$ver-windows-x64.zip" -Force
           $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
           & $makensis "/DVERSION=$ver" "/DSTAGEDIR=$PWD\$stage" "/DOUTFILE=$PWD\dist-win64\nhub-$ver-windows-x64-setup.exe" packaging\windows\nhub.nsi
+          foreach ($pe in @("$stage\bin\nhub-cli.exe", "$stage\bin\nhub-studio.exe", "dist-win64\nhub-$ver-windows-x64-setup.exe")) {
+            $vi = (Get-Item $pe).VersionInfo
+            if ($vi.CompanyName -ne "N2FlowJS" -or -not $vi.ProductVersion -or -not $vi.LegalCopyright) {
+              throw "PE VERSIONINFO missing/invalid on $pe (Company=$($vi.CompanyName), ProductVersion=$($vi.ProductVersion))"
+            }
+          }
           Get-ChildItem dist-win64
       - uses: actions/upload-artifact@v4
         with:

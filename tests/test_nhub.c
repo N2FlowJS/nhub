@@ -3,6 +3,7 @@
 #endif
 
 #include "nhub.h"
+#include "../src/app_installer.h"
 #include "../src/app_probe.h"
 #include "../src/port_probe.h"
 #include "../src/release_internal.h"
@@ -480,11 +481,27 @@ static int test_project_conf_and_version_info(void) {
   fclose(rcfp);
   CHECK(rn > 0U);
   rc[rn] = '\0';
+  CHECK(strstr(rc, "@NHUB_WIN_ICON_LINE@") != NULL);
   CHECK(strstr(rc, "VS_VERSION_INFO VERSIONINFO") != NULL);
   CHECK(strstr(rc, "@NHUB_META_COMPANY_NAME@") != NULL);
   CHECK(strstr(rc, "@NHUB_META_PRODUCT_NAME@") != NULL);
   CHECK(strstr(rc, "@NHUB_META_COPYRIGHT@") != NULL);
+  CHECK(strstr(rc, "@NHUB_META_REPO@") != NULL);
   CHECK(strstr(rc, "@PROJECT_VERSION@") != NULL);
+
+  FILE *nsfp = fopen(NHUB_SOURCE_DIR "/packaging/windows/nhub.nsi", "rb");
+  CHECK(nsfp != NULL);
+  char nsi[8192];
+  size_t nn = fread(nsi, 1U, sizeof(nsi) - 1U, nsfp);
+  fclose(nsfp);
+  CHECK(nn > 0U);
+  nsi[nn] = '\0';
+  CHECK(strstr(nsi, "VIProductVersion") != NULL);
+  CHECK(strstr(nsi, "VIAddVersionKey \"CompanyName\" \"N2FlowJS\"") != NULL);
+  CHECK(strstr(nsi, "VIAddVersionKey \"LegalCopyright\"") != NULL);
+  CHECK(strstr(nsi, "\"Publisher\" \"N2FlowJS\"") != NULL);
+  CHECK(strstr(nsi, "MUI_ICON") != NULL);
+  CHECK(strstr(nsi, "DisplayIcon") != NULL);
   return 0;
 }
 
@@ -581,6 +598,51 @@ static int test_parse_release_assets(void) {
   return 0;
 }
 
+static int test_app_installer_helpers(void) {
+  nhub_release_asset_t assets[5];
+  memset(assets, 0, sizeof(assets));
+  snprintf(assets[0].name, sizeof(assets[0].name), "SHA256SUMS.txt");
+  snprintf(assets[0].download_url, sizeof(assets[0].download_url),
+           "https://github.com/N2FlowJS/nbase/releases/download/v1.0.0/SHA256SUMS.txt");
+  snprintf(assets[1].name, sizeof(assets[1].name), "nbase-vscode-1.0.0.vsix");
+  snprintf(assets[1].download_url, sizeof(assets[1].download_url),
+           "https://github.com/N2FlowJS/nbase/releases/download/v1.0.0/nbase-vscode-1.0.0.vsix");
+  snprintf(assets[2].name, sizeof(assets[2].name), "nbase-1.0.0-Linux-x86_64.tar.gz");
+  snprintf(assets[2].download_url, sizeof(assets[2].download_url),
+           "https://github.com/N2FlowJS/nbase/releases/download/v1.0.0/nbase-1.0.0-Linux-x86_64.tar.gz");
+  snprintf(assets[3].name, sizeof(assets[3].name), "nbase-1.0.0-Windows-x64.zip");
+  snprintf(assets[3].download_url, sizeof(assets[3].download_url),
+           "https://github.com/N2FlowJS/nbase/releases/download/v1.0.0/nbase-1.0.0-Windows-x64.zip");
+  snprintf(assets[4].name, sizeof(assets[4].name), "nbase-1.0.0-setup.exe");
+  snprintf(assets[4].download_url, sizeof(assets[4].download_url),
+           "https://github.com/N2FlowJS/nbase/releases/download/v1.0.0/nbase-1.0.0-setup.exe");
+
+  const nhub_release_asset_t *lin = nhub_install_select_archive_asset(assets, 5U, false);
+  CHECK(lin != NULL);
+  CHECK(strcmp(lin->name, "nbase-1.0.0-Linux-x86_64.tar.gz") == 0);
+
+  const nhub_release_asset_t *win = nhub_install_select_archive_asset(assets, 5U, true);
+  CHECK(win != NULL);
+  CHECK(strcmp(win->name, "nbase-1.0.0-Windows-x64.zip") == 0);
+
+  CHECK(nhub_install_select_archive_asset(assets, 2U, false) == NULL);
+  CHECK(nhub_install_select_archive_asset(assets, 2U, true) == NULL);
+
+  char pfx[512];
+  CHECK(!nhub_install_default_prefix("../evil", pfx, sizeof(pfx)));
+  CHECK(!nhub_install_download_dir("bad/id", pfx, sizeof(pfx)));
+
+  /* Verify icon assets exist in repository */
+  CHECK(nhub_probe_is_regular_file(NHUB_SOURCE_DIR "/assets/nhub.ico"));
+  CHECK(nhub_probe_is_regular_file(NHUB_SOURCE_DIR "/assets/nhub-256.png"));
+  CHECK(nhub_probe_is_regular_file(NHUB_SOURCE_DIR "/packaging/linux/nhub-studio.desktop"));
+
+  nhub_install_result_t bad_res;
+  CHECK(!nhub_install_app_from_release(NULL, NULL, &bad_res));
+  CHECK(!bad_res.ok && bad_res.error[0] != '\0');
+  return 0;
+}
+
 int main(void) {
   if (test_semver_and_registry() != 0) return 1;
   if (test_sha256_vectors_and_files() != 0) return 1;
@@ -591,6 +653,7 @@ int main(void) {
   if (test_project_conf_and_version_info() != 0) return 1;
   if (test_app_probe_path_fallback() != 0) return 1;
   if (test_parse_release_assets() != 0) return 1;
+  if (test_app_installer_helpers() != 0) return 1;
   CHECK(!nhub_probe_localhost_port(0U));
   CHECK(nhub_probe_is_daemon_bin("nbase", "nbased"));
   CHECK(nhub_probe_is_daemon_bin("nflow", "nflowd.exe"));

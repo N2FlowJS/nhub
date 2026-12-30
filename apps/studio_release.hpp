@@ -819,13 +819,15 @@ enum class StudioButtonRole {
   RELEASE_CHECKSUMS = 6,
   RELEASE_NEXT_ASSET = 7,
   RELEASE_COPY_SHA256 = 8,
-  EMPTY_ACTION = 9
+  EMPTY_ACTION = 9,
+  APP_INSTALL = 10
 };
 
 inline bool is_primary_studio_button_role(StudioButtonRole role) {
   return role == StudioButtonRole::APP_RELEASES ||
          role == StudioButtonRole::APP_LAUNCH ||
          role == StudioButtonRole::APP_START_DAEMON ||
+         role == StudioButtonRole::APP_INSTALL ||
          role == StudioButtonRole::RELEASE_OPEN ||
          role == StudioButtonRole::RELEASE_DOWNLOAD;
 }
@@ -839,7 +841,8 @@ inline StudioButtonRole classify_win32_button_role(
     int copy_sha256_id,
     int app_base,
     int launch_base,
-    int daemon_base) {
+    int daemon_base,
+    int install_base = -1) {
   if (id == open_release_id) return StudioButtonRole::RELEASE_OPEN;
   if (id == open_download_id) return StudioButtonRole::RELEASE_DOWNLOAD;
   if (id == open_checksums_id) return StudioButtonRole::RELEASE_CHECKSUMS;
@@ -848,7 +851,42 @@ inline StudioButtonRole classify_win32_button_role(
   if (id >= app_base && id < app_base + 100) return StudioButtonRole::APP_RELEASES;
   if (id >= launch_base && id < launch_base + 100) return StudioButtonRole::APP_LAUNCH;
   if (id >= daemon_base && id < daemon_base + 100) return StudioButtonRole::APP_START_DAEMON;
+  if (install_base >= 0 && id >= install_base && id < install_base + 100) {
+    return StudioButtonRole::APP_INSTALL;
+  }
   return StudioButtonRole::HEADER_TOOL;
+}
+
+inline const char *app_install_button_label(size_t installed_bins, size_t target_bins) {
+  return (target_bins > 0U && installed_bins >= target_bins) ? "Update" : "Install";
+}
+
+inline std::string format_app_install_status(
+    const std::string &app_id,
+    bool ok,
+    const std::string &tag,
+    size_t installed_bins,
+    size_t target_bins,
+    const std::string &install_dir,
+    const std::string &err) {
+  const std::string name = app_id.empty() ? std::string("app") : app_id;
+  if (!ok) {
+    return "Install failed for " + name + ": " +
+           (!err.empty() ? err : std::string("unknown error"));
+  }
+  std::string msg = "Installed " + name;
+  if (!tag.empty()) {
+    msg += " " + tag;
+  }
+  msg += " (SHA-256 verified";
+  if (target_bins > 0U) {
+    msg += ", " + std::to_string(installed_bins) + "/" + std::to_string(target_bins) + " bins";
+  }
+  msg += ")";
+  if (!install_dir.empty()) {
+    msg += " -> " + install_dir;
+  }
+  return msg;
 }
 
 struct ReleaseAssetTableRow {

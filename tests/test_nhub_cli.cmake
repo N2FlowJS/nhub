@@ -172,7 +172,7 @@ if(rc EQUAL 0)
 endif()
 
 execute_process(COMMAND "${PROG}" --help RESULT_VARIABLE rc OUTPUT_VARIABLE out)
-if(NOT rc EQUAL 0 OR NOT out MATCHES "Usage:")
+if(NOT rc EQUAL 0 OR NOT out MATCHES "Usage:" OR NOT out MATCHES "nhub-cli install")
   message(FATAL_ERROR "nhub-cli --help failed: ${rc} ${out}")
 endif()
 
@@ -1168,5 +1168,89 @@ if(rc_rabf EQUAL 0)
   message(FATAL_ERROR "Expected unknown trailing flag rejection in release-assets")
 endif()
 file(REMOVE "${ra_json}" "${ra_bad_json}")
+
+# Offline AV-safe nhub-cli install test (valid archive + SHA-256 verification + tampered checksum rejection)
+set(inst_root "${CMAKE_CURRENT_BINARY_DIR}/nhub_cli_install_test")
+file(REMOVE_RECURSE "${inst_root}")
+file(MAKE_DIRECTORY "${inst_root}/stage/nbase-1.0.0/bin" "${inst_root}/prefix")
+if(WIN32)
+  set(inst_asset_name "nbase-1.0.0-win64.zip")
+  file(WRITE "${inst_root}/stage/bin/nbased.exe" "stub-win-nbased")
+  file(WRITE "${inst_root}/stage/bin/nbase-cli.exe" "stub-win-cli")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E tar cf "${inst_root}/${inst_asset_name}" --format=zip bin
+    WORKING_DIRECTORY "${inst_root}/stage"
+    RESULT_VARIABLE rc_tar
+  )
+else()
+  set(inst_asset_name "nbase-1.0.0-Linux-x86_64.tar.gz")
+  file(WRITE "${inst_root}/stage/nbase-1.0.0/bin/nbased" "stub-lin-nbased")
+  file(WRITE "${inst_root}/stage/nbase-1.0.0/bin/nbase-cli" "stub-lin-cli")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E tar cfz "${inst_root}/${inst_asset_name}" nbase-1.0.0
+    WORKING_DIRECTORY "${inst_root}/stage"
+    RESULT_VARIABLE rc_tar
+  )
+endif()
+if(NOT rc_tar EQUAL 0)
+  file(REMOVE_RECURSE "${inst_root}")
+  message(FATAL_ERROR "Failed to build test archive for nhub-cli install (${rc_tar})")
+endif()
+file(SHA256 "${inst_root}/${inst_asset_name}" inst_hex)
+file(SIZE "${inst_root}/${inst_asset_name}" inst_size)
+file(WRITE "${inst_root}/SHA256SUMS.txt" "${inst_hex}  ${inst_asset_name}\n")
+file(WRITE "${inst_root}/SHA256SUMS_bad.txt" "0000000000000000000000000000000000000000000000000000000000000000  ${inst_asset_name}\n")
+file(WRITE "${inst_root}/release.json"
+  "{\"tag_name\":\"v1.0.0\",\"draft\":false,\"prerelease\":false,"
+  "\"html_url\":\"https://github.com/N2FlowJS/nbase/releases/tag/v1.0.0\","
+  "\"assets\":["
+  "{\"name\":\"${inst_asset_name}\",\"size\":${inst_size},\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v1.0.0/${inst_asset_name}\"},"
+  "{\"name\":\"SHA256SUMS.txt\",\"size\":96,\"browser_download_url\":\"https://github.com/N2FlowJS/nbase/releases/download/v1.0.0/SHA256SUMS.txt\"}"
+  "]}\n")
+
+execute_process(
+  COMMAND "${PROG}" install nbase
+    --registry "${SRC_DIR}/registry/apps.json"
+    --dir "${inst_root}/prefix"
+    --release-json "${inst_root}/release.json"
+    --checksums "${inst_root}/SHA256SUMS.txt"
+    --archive "${inst_root}/${inst_asset_name}"
+    --json
+  RESULT_VARIABLE rc_inst
+  OUTPUT_VARIABLE out_inst
+  ERROR_VARIABLE err_inst
+)
+if(NOT rc_inst EQUAL 0 OR NOT out_inst MATCHES "\"status\":\"installed\"" OR NOT out_inst MATCHES "\"installed_bins\":2")
+  file(REMOVE_RECURSE "${inst_root}")
+  message(FATAL_ERROR "nhub-cli install offline test failed (${rc_inst}): ${out_inst} ${err_inst}")
+endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+  string(JSON inst_st GET "${out_inst}" status)
+  string(JSON inst_tag GET "${out_inst}" tag)
+  string(JSON inst_sha GET "${out_inst}" sha256)
+  string(JSON inst_bins GET "${out_inst}" installed_bins)
+  if(NOT inst_st STREQUAL "installed" OR NOT inst_tag STREQUAL "v1.0.0" OR NOT inst_sha STREQUAL "${inst_hex}" OR NOT inst_bins EQUAL 2)
+    file(REMOVE_RECURSE "${inst_root}")
+    message(FATAL_ERROR "Unexpected nhub-cli install --json output: ${out_inst}")
+  endif()
+endif()
+
+# Tampered SHA256SUMS must fail before extraction
+execute_process(
+  COMMAND "${PROG}" install nbase
+    --registry "${SRC_DIR}/registry/apps.json"
+    --dir "${inst_root}/prefix_bad"
+    --release-json "${inst_root}/release.json"
+    --checksums "${inst_root}/SHA256SUMS_bad.txt"
+    --archive "${inst_root}/${inst_asset_name}"
+    --json
+  RESULT_VARIABLE rc_inst_bad
+  OUTPUT_VARIABLE out_inst_bad
+)
+if(rc_inst_bad EQUAL 0 OR NOT out_inst_bad MATCHES "\"status\":\"error\"" OR NOT out_inst_bad MATCHES "SHA-256")
+  file(REMOVE_RECURSE "${inst_root}")
+  message(FATAL_ERROR "nhub-cli install should reject SHA-256 mismatch (${rc_inst_bad}): ${out_inst_bad}")
+endif()
+file(REMOVE_RECURSE "${inst_root}")
 
 file(REMOVE "${sample_file}" "${sums_file}")

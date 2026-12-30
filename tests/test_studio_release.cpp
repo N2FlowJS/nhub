@@ -358,6 +358,7 @@ int main() {
   CHECK(is_primary_studio_button_role(StudioButtonRole::APP_RELEASES));
   CHECK(is_primary_studio_button_role(StudioButtonRole::APP_LAUNCH));
   CHECK(is_primary_studio_button_role(StudioButtonRole::APP_START_DAEMON));
+  CHECK(is_primary_studio_button_role(StudioButtonRole::APP_INSTALL));
   CHECK(is_primary_studio_button_role(StudioButtonRole::RELEASE_OPEN));
   CHECK(is_primary_studio_button_role(StudioButtonRole::RELEASE_DOWNLOAD));
   CHECK(!is_primary_studio_button_role(StudioButtonRole::HEADER_TOOL));
@@ -366,15 +367,26 @@ int main() {
   CHECK(!is_primary_studio_button_role(StudioButtonRole::RELEASE_COPY_SHA256));
   CHECK(!is_primary_studio_button_role(StudioButtonRole::EMPTY_ACTION));
 
-  CHECK(classify_win32_button_role(103, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::RELEASE_OPEN);
-  CHECK(classify_win32_button_role(107, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::RELEASE_DOWNLOAD);
-  CHECK(classify_win32_button_role(108, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::RELEASE_CHECKSUMS);
-  CHECK(classify_win32_button_role(109, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::RELEASE_NEXT_ASSET);
-  CHECK(classify_win32_button_role(110, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::RELEASE_COPY_SHA256);
-  CHECK(classify_win32_button_role(202, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::APP_RELEASES);
-  CHECK(classify_win32_button_role(301, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::APP_LAUNCH);
-  CHECK(classify_win32_button_role(451, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::APP_START_DAEMON);
-  CHECK(classify_win32_button_role(101, 103, 107, 108, 109, 110, 200, 300, 450) == StudioButtonRole::HEADER_TOOL);
+  CHECK(classify_win32_button_role(103, 103, 107, 108, 109, 110, 200, 300, 450, 600) == StudioButtonRole::RELEASE_OPEN);
+  CHECK(classify_win32_button_role(107, 103, 107, 108, 109, 110, 200, 300, 450, 600) == StudioButtonRole::RELEASE_DOWNLOAD);
+  CHECK(classify_win32_button_role(108, 103, 107, 108, 109, 110, 200, 300, 450, 600) == StudioButtonRole::RELEASE_CHECKSUMS);
+  CHECK(classify_win32_button_role(109, 103, 107, 108, 109, 110, 200, 300, 450, 600) == StudioButtonRole::RELEASE_NEXT_ASSET);
+  CHECK(classify_win32_button_role(110, 103, 107, 108, 109, 110, 200, 300, 450, 600) == StudioButtonRole::RELEASE_COPY_SHA256);
+  CHECK(classify_win32_button_role(202, 103, 107, 108, 109, 110, 200, 300, 450, 600) == StudioButtonRole::APP_RELEASES);
+  CHECK(classify_win32_button_role(301, 103, 107, 108, 109, 110, 200, 300, 450, 600) == StudioButtonRole::APP_LAUNCH);
+  CHECK(classify_win32_button_role(451, 103, 107, 108, 109, 110, 200, 300, 450, 600) == StudioButtonRole::APP_START_DAEMON);
+  CHECK(classify_win32_button_role(602, 103, 107, 108, 109, 110, 200, 300, 450, 600) == StudioButtonRole::APP_INSTALL);
+  CHECK(classify_win32_button_role(101, 103, 107, 108, 109, 110, 200, 300, 450, 600) == StudioButtonRole::HEADER_TOOL);
+
+  CHECK(std::strcmp(app_install_button_label(0U, 0U), "Install") == 0);
+  CHECK(std::strcmp(app_install_button_label(0U, 5U), "Install") == 0);
+  CHECK(std::strcmp(app_install_button_label(3U, 5U), "Install") == 0);
+  CHECK(std::strcmp(app_install_button_label(5U, 5U), "Update") == 0);
+
+  CHECK(format_app_install_status("nbase", true, "v1.36.0", 5U, 5U, "/tmp/nbase", "") ==
+        "Installed nbase v1.36.0 (SHA-256 verified, 5/5 bins) -> /tmp/nbase");
+  CHECK(format_app_install_status("nflow", false, "", 0U, 4U, "", "SHA-256 checksum mismatch") ==
+        "Install failed for nflow: SHA-256 checksum mismatch");
 
   /* Release assets table rows & sliding active window */
   {

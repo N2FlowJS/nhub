@@ -33,7 +33,11 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 N2FlowJS (MIT License)"
 VIAddVersionKey "FileDescription" "nhub Setup (N2FlowJS Central Updater, SHA-256 Verifier & Launcher)"
 VIAddVersionKey "FileVersion" "${VERSION}.0"
 VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "OriginalFilename" "nhub-${VERSION}-windows-x64-setup.exe"
+VIAddVersionKey "Comments" "https://github.com/N2FlowJS/nhub"
 
+!define MUI_ICON "..\..\assets\nhub.ico"
+!define MUI_UNICON "..\..\assets\nhub.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Welcome to nhub ${VERSION} Setup"
 !define MUI_WELCOMEPAGE_TEXT "This wizard will install nhub (nhub-studio.exe, nhub-cli.exe) for the current user and add nhub to your User PATH.$\r$\n$\r$\nClick Next to continue."
@@ -68,7 +72,9 @@ Section "nhub (Studio & CLI)" SecMain
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nhub" "DisplayName" "nhub ${VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nhub" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nhub" "Publisher" "N2FlowJS"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nhub" "URLInfoAbout" "https://github.com/N2FlowJS/nhub"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nhub" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nhub" "DisplayIcon" "$INSTDIR\bin\nhub-studio.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nhub" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nhub" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nhub" "NoRepair" 1
@@ -80,9 +86,9 @@ Section "nhub (Studio & CLI)" SecMain
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\nhub"
-  CreateShortcut "$SMPROGRAMS\nhub\nhub Studio.lnk" "$INSTDIR\bin\nhub-studio.exe"
+  CreateShortcut "$SMPROGRAMS\nhub\nhub Studio.lnk" "$INSTDIR\bin\nhub-studio.exe" "" "$INSTDIR\bin\nhub-studio.exe" 0
   CreateShortcut "$SMPROGRAMS\nhub\Uninstall nhub.lnk" "$INSTDIR\uninstall.exe"
-  CreateShortcut "$DESKTOP\nhub Studio.lnk" "$INSTDIR\bin\nhub-studio.exe"
+  CreateShortcut "$DESKTOP\nhub Studio.lnk" "$INSTDIR\bin\nhub-studio.exe" "" "$INSTDIR\bin\nhub-studio.exe" 0
 
   ; Add $INSTDIR\bin to User PATH (HKCU) without duplicates
   ReadRegStr $0 HKCU "Environment" "Path"

@@ -3,6 +3,7 @@
 #endif
 
 #include "nhub.h"
+#include "../src/app_installer.h"
 #include "../src/app_probe.h"
 #include "../src/port_probe.h"
 #include "../src/release_internal.h"
@@ -40,6 +41,8 @@ static void print_usage(void) {
   printf("                                             List all validated assets in a release JSON\n");
   printf("  nhub-cli inspect-release <app|repo> <release.json> [<asset>] <SHA256SUMS> <file> [--auto-asset] [--verify-size] [--registry <apps.json>] [--json]\n");
   printf("                                             Dry-run release metadata + SHA-256 verification\n");
+  printf("  nhub-cli install <app-id> [--tag <ver>] [--dir <prefix>] [--registry <apps.json>] [--json]\n");
+  printf("                                             Download, SHA-256 verify & install app from GitHub Releases\n");
   printf("  nhub-cli --version                         Print version\n");
 }
 
@@ -982,6 +985,150 @@ int main(int argc, char **argv) {
       printf("status=%s\n", status_str);
     }
     return (verified && size_ok) ? 0 : 1;
+  }
+
+  if (argc >= 2 && strcmp(argv[1], "install") == 0) {
+    const char *app_id = NULL;
+    const char *reg_path = NULL;
+    const char *tag = NULL;
+    const char *install_dir = NULL;
+    const char *local_rel = NULL;
+    const char *local_sums = NULL;
+    const char *local_arch = NULL;
+    bool json_mode = false;
+
+    for (int i = 2; i < argc; i++) {
+      const char *a = argv[i];
+      if (strcmp(a, "--json") == 0) {
+        json_mode = true;
+      } else if (strcmp(a, "--registry") == 0) {
+        if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+          fprintf(stderr, "Missing or empty value for --registry\n");
+          return 1;
+        }
+        reg_path = argv[++i];
+      } else if (strcmp(a, "--tag") == 0) {
+        if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+          fprintf(stderr, "Missing or empty value for --tag\n");
+          return 1;
+        }
+        tag = argv[++i];
+      } else if (strcmp(a, "--dir") == 0) {
+        if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+          fprintf(stderr, "Missing or empty value for --dir\n");
+          return 1;
+        }
+        install_dir = argv[++i];
+      } else if (strcmp(a, "--release-json") == 0) {
+        if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+          fprintf(stderr, "Missing or empty value for --release-json\n");
+          return 1;
+        }
+        local_rel = argv[++i];
+      } else if (strcmp(a, "--checksums") == 0) {
+        if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+          fprintf(stderr, "Missing or empty value for --checksums\n");
+          return 1;
+        }
+        local_sums = argv[++i];
+      } else if (strcmp(a, "--archive") == 0) {
+        if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+          fprintf(stderr, "Missing or empty value for --archive\n");
+          return 1;
+        }
+        local_arch = argv[++i];
+      } else if (a[0] == '-') {
+        fprintf(stderr, "Unknown option: %s\n", a);
+        return 1;
+      } else if (!app_id) {
+        app_id = a;
+      } else {
+        fprintf(stderr, "Unexpected argument: %s\n", a);
+        return 1;
+      }
+    }
+    if (!app_id) {
+      fprintf(stderr, "Usage: nhub-cli install <app-id> [--tag <ver>] [--dir <prefix>] [--registry <apps.json>] [--json]\n");
+      return 1;
+    }
+
+    nhub_registry_app_t app;
+    bool resolved = false;
+    if (reg_path) {
+      resolved = cli_resolve_app(app_id, reg_path, false, &app);
+    } else {
+      char auto_reg[1200];
+      nhub_probe_default_registry(auto_reg, sizeof(auto_reg));
+      nhub_registry_t reg;
+      if (nhub_registry_load_file(auto_reg, &reg)) {
+        const nhub_registry_app_t *found = nhub_registry_find(&reg, app_id);
+        if (found) {
+          app = *found;
+          resolved = true;
+        }
+        nhub_registry_free(&reg);
+      }
+      if (!resolved) {
+        resolved = cli_resolve_app(app_id, NULL, false, &app);
+      }
+    }
+    if (!resolved) {
+      fprintf(stderr, "Unknown app: %s\n", app_id);
+      return 1;
+    }
+
+    nhub_install_opts_t iopts;
+    memset(&iopts, 0, sizeof(iopts));
+    iopts.tag = tag;
+    iopts.install_dir = install_dir;
+    iopts.local_release_json = local_rel;
+    iopts.local_checksums = local_sums;
+    iopts.local_archive = local_arch;
+#ifdef _WIN32
+    iopts.is_windows = true;
+#else
+    iopts.is_windows = false;
+#endif
+
+    nhub_install_result_t res;
+    bool ok = nhub_install_app_from_release(&app, &iopts, &res);
+    if (json_mode) {
+      fputs("{\"app\":", stdout);
+      json_escape_print(res.app_id);
+      fputs(",\"repo\":", stdout);
+      json_escape_print(res.repo);
+      fputs(",\"tag\":", stdout);
+      json_escape_print(res.tag);
+      fputs(",\"asset\":", stdout);
+      json_escape_print(res.asset_name);
+      fputs(",\"sha256\":", stdout);
+      json_escape_print(res.sha256);
+      fputs(",\"install_dir\":", stdout);
+      json_escape_print(res.install_dir);
+      fputs(",\"bin_dir\":", stdout);
+      json_escape_print(res.bin_dir);
+      printf(",\"installed_bins\":%llu,\"target_bins\":%llu,\"status\":",
+             (unsigned long long)res.installed_bins,
+             (unsigned long long)res.target_bins);
+      json_escape_print(ok ? "installed" : "error");
+      fputs(",\"error\":", stdout);
+      json_escape_print(res.error);
+      fputs("}\n", stdout);
+    } else if (ok) {
+      printf("status=installed\napp=%s\nrepo=%s\ntag=%s\nasset=%s\nsha256=%s\ninstall_dir=%s\nbin_dir=%s\ninstalled_bins=%llu/%llu\n",
+             res.app_id,
+             res.repo,
+             res.tag,
+             res.asset_name,
+             res.sha256,
+             res.install_dir,
+             res.bin_dir,
+             (unsigned long long)res.installed_bins,
+             (unsigned long long)res.target_bins);
+    } else {
+      fprintf(stderr, "Install failed for %s: %s\n", app.id, res.error[0] ? res.error : "unknown error");
+    }
+    return ok ? 0 : 1;
   }
 
   print_usage();
