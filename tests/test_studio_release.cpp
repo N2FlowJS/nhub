@@ -675,6 +675,43 @@ int main() {
     sha_rv.status = "pending";
     const auto sha_two = format_sha_accordion_copy(false, sha_rv);
     CHECK(sha_two.digest_count == 2U && sha_two.summary == "2 digests");
+
+    /* Self-update 3-step stepper mapping (0=PENDING, 1=ACTIVE, 2=DONE) */
+    const auto stp_idle = format_self_update_stepper(RowUpdatePhase::IDLE, false, false);
+    CHECK(!stp_idle.visible && stp_idle.states[0] == 0 && stp_idle.states[1] == 0 && stp_idle.states[2] == 0);
+    CHECK(std::string(stp_idle.labels[0]) == "Check");
+    CHECK(std::string(stp_idle.labels[1]) == "Verify SHA-256");
+    CHECK(std::string(stp_idle.labels[2]) == "Install / Restart");
+
+    const auto stp_not_inst = format_self_update_stepper(RowUpdatePhase::NOT_INSTALLED, false, false);
+    CHECK(!stp_not_inst.visible);
+
+    const auto stp_other_busy = format_self_update_stepper(RowUpdatePhase::IDLE, true, false);
+    CHECK(!stp_other_busy.visible);
+
+    const auto stp_chk = format_self_update_stepper(RowUpdatePhase::CHECKING, false, false);
+    CHECK(stp_chk.visible && stp_chk.states[0] == 1 && stp_chk.states[1] == 0 && stp_chk.states[2] == 0);
+
+    const auto stp_avail = format_self_update_stepper(RowUpdatePhase::UPDATE_AVAILABLE, false, false);
+    CHECK(stp_avail.visible && stp_avail.states[0] == 2 && stp_avail.states[1] == 0 && stp_avail.states[2] == 0);
+
+    const auto stp_upd = format_self_update_stepper(RowUpdatePhase::UPDATING, false, false);
+    CHECK(stp_upd.visible && stp_upd.states[0] == 2 && stp_upd.states[1] == 1 && stp_upd.states[2] == 0);
+
+    const auto stp_busy = format_self_update_stepper(RowUpdatePhase::IDLE, true, true);
+    CHECK(stp_busy.visible && stp_busy.states[0] == 2 && stp_busy.states[1] == 1 && stp_busy.states[2] == 0);
+
+    const auto stp_rst = format_self_update_stepper(RowUpdatePhase::RESTART_REQUIRED, false, false);
+    CHECK(stp_rst.visible && stp_rst.states[0] == 2 && stp_rst.states[1] == 2 && stp_rst.states[2] == 1);
+
+    const auto stp_done = format_self_update_stepper(RowUpdatePhase::UPDATED, false, false);
+    CHECK(stp_done.visible && stp_done.states[0] == 2 && stp_done.states[1] == 2 && stp_done.states[2] == 2);
+
+    const auto stp_ok = format_self_update_stepper(RowUpdatePhase::UP_TO_DATE, false, false);
+    CHECK(stp_ok.visible && stp_ok.states[0] == 2 && stp_ok.states[1] == 2 && stp_ok.states[2] == 2);
+
+    const auto stp_err = format_self_update_stepper(RowUpdatePhase::FAILED, false, false);
+    CHECK(stp_err.visible && stp_err.states[0] == 2 && stp_err.states[1] == 0 && stp_err.states[2] == 0);
   }
 
   std::remove(valid_reg.c_str());

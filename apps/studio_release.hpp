@@ -1385,6 +1385,73 @@ inline ShaAccordionCopy format_sha_accordion_copy(
   return out;
 }
 
+struct SelfUpdateStepperState {
+  bool visible = false;
+  const char *labels[3] = {"Check", "Verify SHA-256", "Install / Restart"};
+  int states[3] = {0, 0, 0}; /* 0=PENDING, 1=ACTIVE, 2=DONE (matches nui StepState) */
+};
+
+inline SelfUpdateStepperState format_self_update_stepper(
+    RowUpdatePhase phase,
+    bool install_busy,
+    bool busy_self_update) {
+  SelfUpdateStepperState out;
+  if (install_busy && busy_self_update) {
+    out.visible = true;
+    out.states[0] = 2;
+    out.states[1] = 1;
+    out.states[2] = 0;
+    return out;
+  }
+  switch (phase) {
+    case RowUpdatePhase::CHECKING:
+      out.visible = true;
+      out.states[0] = 1;
+      out.states[1] = 0;
+      out.states[2] = 0;
+      return out;
+    case RowUpdatePhase::UPDATE_AVAILABLE:
+      out.visible = true;
+      out.states[0] = 2;
+      out.states[1] = 0;
+      out.states[2] = 0;
+      return out;
+    case RowUpdatePhase::UPDATING:
+      out.visible = true;
+      out.states[0] = 2;
+      out.states[1] = 1;
+      out.states[2] = 0;
+      return out;
+    case RowUpdatePhase::RESTART_REQUIRED:
+      out.visible = true;
+      out.states[0] = 2;
+      out.states[1] = 2;
+      out.states[2] = 1;
+      return out;
+    case RowUpdatePhase::UPDATED:
+    case RowUpdatePhase::UP_TO_DATE:
+      out.visible = true;
+      out.states[0] = 2;
+      out.states[1] = 2;
+      out.states[2] = 2;
+      return out;
+    case RowUpdatePhase::FAILED:
+      out.visible = true;
+      out.states[0] = 2;
+      out.states[1] = 0;
+      out.states[2] = 0;
+      return out;
+    case RowUpdatePhase::IDLE:
+    case RowUpdatePhase::NOT_INSTALLED:
+    default:
+      out.visible = false;
+      out.states[0] = 0;
+      out.states[1] = 0;
+      out.states[2] = 0;
+      return out;
+  }
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */

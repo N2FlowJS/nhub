@@ -989,7 +989,7 @@ inline void compute_win_app_chip_rects(RECT out_rc[3]) {
 }
 
 inline int win_release_card_top_y() {
-  int y = 316;
+  int y = 336;
   for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
     const auto &app = g_win.snap.apps[i];
     if (!app_matches_query(app.installed_bins, app.port_open, g_win.app_filter,
@@ -1057,7 +1057,7 @@ void layout_win_controls(HWND hwnd) {
     ShowWindow(g_win.btn_live_probe, sw_show);
     MoveWindow(g_win.btn_live_probe, sw_x, 189, 156, 24, TRUE);
   }
-  /* Dedicated Self Card for nhub itself (y = 224..306) */
+  /* Dedicated Self Card for nhub itself (y = 224..326) */
   if (g_win.btn_self_releases) {
     MoveWindow(g_win.btn_self_releases, w - 126, 244, 90, 28, TRUE);
   }
@@ -1071,7 +1071,7 @@ void layout_win_controls(HWND hwnd) {
     MoveWindow(g_win.btn_self_check, w - 286, 244, 70, 28, TRUE);
     EnableWindow(g_win.btn_self_check, (self_checking || g_win.install_busy) ? FALSE : TRUE);
   }
-  int y = 316;
+  int y = 336;
   int visible_count = 0;
   for (size_t i = 0; i < g_win.btn_releases.size(); i++) {
     if (!g_win.btn_releases[i]) continue;
@@ -1211,7 +1211,7 @@ void rebuild_release_buttons(HWND hwnd) {
   GetClientRect(hwnd, &rc);
   int w = rc.right - rc.left;
   if (w < 320) w = 320;
-  int y = 316;
+  int y = 336;
   for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
     const auto &app = g_win.snap.apps[i];
     if (!app_matches_query(app.installed_bins, app.port_open, g_win.app_filter,
@@ -1396,9 +1396,9 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     }
   }
 
-  /* Dedicated Self Card for nhub itself (y = 224..306) */
+  /* Dedicated Self Card for nhub itself (y = 224..326) */
   {
-    RECT scard = {20, 224, w - 20, 306};
+    RECT scard = {20, 224, w - 20, 326};
     nui::win32::draw_card(hdc, scard, p);
     AppRowUpdateState self_st;
     auto sit = g_win.row_updates.find("nhub");
@@ -1423,13 +1423,43 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
         g_win.theme,
         self_st.phase == RowUpdatePhase::UPDATE_AVAILABLE ||
             self_st.phase == RowUpdatePhase::RESTART_REQUIRED);
-    if (self_st.phase == RowUpdatePhase::CHECKING || self_st.phase == RowUpdatePhase::UPDATING) {
-      RECT ssk = {36, 288, w - 36, 300};
+    const SelfUpdateStepperState stp = format_self_update_stepper(
+        self_st.phase, g_win.install_busy, g_win.busy_self_update);
+    if (stp.visible) {
+      const bool busy_step =
+          (self_st.phase == RowUpdatePhase::CHECKING || self_st.phase == RowUpdatePhase::UPDATING ||
+           (g_win.install_busy && g_win.busy_self_update));
+      const int step_right = (busy_step && w >= 760) ? 510 : (w - 36);
+      RECT step_rc = {36, 289, step_right, 315};
+#ifdef NHUB_HAS_NUI
+      const std::wstring w_l0 = utf8_to_wide(stp.labels[0]);
+      const std::wstring w_l1 = utf8_to_wide(stp.labels[1]);
+      const std::wstring w_l2 = utf8_to_wide(stp.labels[2]);
+      const wchar_t *slabels[3] = {w_l0.c_str(), w_l1.c_str(), w_l2.c_str()};
+      nui::win32::draw_stepper(hdc, step_rc, slabels, stp.states, 3U, g_win.theme);
+#else
+      std::string ftxt;
+      for (int k = 0; k < 3; ++k) {
+        if (k > 0) ftxt += "  >  ";
+        ftxt += std::to_string(k + 1) + ". " + stp.labels[k];
+        if (stp.states[k] == 2) ftxt += " [ok]";
+        else if (stp.states[k] == 1) ftxt += " [...]";
+      }
+      std::wstring w_ftxt = utf8_to_wide(ftxt);
+      DrawTextW(hdc, w_ftxt.c_str(), -1, &step_rc,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+#endif
+      if (busy_step && w >= 760) {
+        RECT ssk = {524, 296, w - 36, 308};
+        nui::win32::draw_skeleton_lines(hdc, ssk, 1U, g_win.theme, 10, 2);
+      }
+    } else if (self_st.phase == RowUpdatePhase::CHECKING || self_st.phase == RowUpdatePhase::UPDATING) {
+      RECT ssk = {36, 294, w - 36, 306};
       nui::win32::draw_skeleton_lines(hdc, ssk, 1U, g_win.theme, 10, 2);
     }
   }
 
-  int y = 316;
+  int y = 336;
   int visible_apps = static_cast<int>(count_visible_apps(g_win.snap, g_win.app_filter, g_win.search_query));
   if (g_win.snap.apps.empty() || visible_apps == 0) {
     const EmptyStateCopy ac = g_win.snap.apps.empty()
@@ -2473,7 +2503,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
       L"NHubStudioWindow",
       L"nhub \x2014 N2FlowJS Hub v" NHUB_VERSION_STR,
       WS_OVERLAPPEDWINDOW,
-      CW_USEDEFAULT, CW_USEDEFAULT, 1100, 990,
+      CW_USEDEFAULT, CW_USEDEFAULT, 1100, 1010,
       nullptr, nullptr, hInst, nullptr);
   if (!hwnd) return 1;
   if (hicon_big) {
@@ -3244,6 +3274,28 @@ void populate_self_card(GtkHubState *st) {
   gtk_box_pack_end(GTK_BOX(row), st->self_update_btn, FALSE, FALSE, 0);
   gtk_box_pack_end(GTK_BOX(row), cbtn, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(card), row, FALSE, FALSE, 0);
+  const SelfUpdateStepperState stp = format_self_update_stepper(
+      self_st.phase, st->install_busy, st->busy_self_update);
+  if (stp.visible) {
+#ifdef NHUB_HAS_NUI
+    nui::gtk3::StepperItem sitems[3] = {
+        {stp.labels[0], static_cast<nui::gtk3::StepState>(stp.states[0])},
+        {stp.labels[1], static_cast<nui::gtk3::StepState>(stp.states[1])},
+        {stp.labels[2], static_cast<nui::gtk3::StepState>(stp.states[2])}};
+    gtk_box_pack_start(GTK_BOX(card), nui::gtk3::make_stepper(sitems, 3U), FALSE, FALSE, 0);
+#else
+    std::string ftxt;
+    for (int k = 0; k < 3; ++k) {
+      if (k > 0) ftxt += "  >  ";
+      ftxt += std::to_string(k + 1) + ". " + stp.labels[k];
+      if (stp.states[k] == 2) ftxt += " [ok]";
+      else if (stp.states[k] == 1) ftxt += " [...]";
+    }
+    GtkWidget *slbl = gtk_label_new(ftxt.c_str());
+    gtk_widget_set_halign(slbl, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(card), slbl, FALSE, FALSE, 0);
+#endif
+  }
 #ifdef NHUB_HAS_NUI
   if (self_st.phase == RowUpdatePhase::CHECKING || self_st.phase == RowUpdatePhase::UPDATING) {
     gtk_box_pack_start(GTK_BOX(card), nui::gtk3::make_skeleton_line(12, -1), FALSE, FALSE, 0);

@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Shared `nui` 3-Step Self-Update Stepper in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
+  - Added `SelfUpdateStepperState` and `format_self_update_stepper()` in `apps/studio_release.hpp` (tested in `nhub_studio_release_suite`) mapping `RowUpdatePhase`, `install_busy`, and `busy_self_update` to the 3-step `Check -> Verify SHA-256 -> Install / Restart` workflow (`0=PENDING, 1=ACTIVE, 2=DONE` matching `nui::*::StepState`).
+  - Integrated `nui::gtk3::make_stepper()` (with `GtkLabel` fallback) on Linux GTK3 and `nui::win32::draw_stepper()` (with GDI fallback, expanding the self-update card to `y=224..326` and default window height to `1010px`) on Windows Win32 inside the dedicated **`nhub (This App)`** self-update card without overlapping existing controls.
 - **Shared `nui` Collapsible SHA-256 Digest Accordion in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
   - Added `ShaAccordionCopy` and `format_sha_accordion_copy()` in `apps/studio_release.hpp` (tested in `nhub_studio_release_suite`) summarizing digest count and verification status (`No digests`, `Expected (1)`, `Computed (1)`, `Verified (2)`, `Mismatch (2)`, `2 digests`).
   - Wrapped the `SHA-256 Verification Digests` block in `release_sha_slot` using `nui::gtk3::make_accordion()` (with `gtk_expander_new()` fallback and `notify::expanded` label sync) on Linux GTK3 and `nui::win32::draw_accordion_header()` (with GDI fallback, dynamic layout shift, and `WM_LBUTTONDOWN` click hit-testing) on Windows Win32, preserving `Copy SHA-256` functionality and non-`nui` fallbacks.
