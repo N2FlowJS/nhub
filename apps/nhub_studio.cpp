@@ -248,6 +248,15 @@ size_t count_visible_apps(const HubSnapshot &snap, AppFilterMode mode, const std
   return visible;
 }
 
+AppFilterCounts compute_app_filter_counts(const HubSnapshot &snap, const std::string &query) {
+  AppFilterCounts counts;
+  for (const auto &app : snap.apps) {
+    tally_app_filter_counts(app.installed_bins, app.port_open,
+                            app.id, app.repo, app.description, app.port, query, &counts);
+  }
+  return counts;
+}
+
 struct HubCliOptions {
   std::string registry_path = "registry/apps.json";
   std::string bin_dir = ".";
@@ -751,6 +760,15 @@ inline RECT win_search_box_rect(int w) {
 inline RECT win_search_clear_rect(const RECT &box) {
   return RECT{box.right - 22, box.top, box.right, box.bottom};
 }
+
+inline void compute_win_app_chip_rects(RECT out_rc[3]) {
+  static constexpr int kChipWidths[3] = {118, 118, 112};
+  int x = 20;
+  for (int i = 0; i < 3; i++) {
+    out_rc[i] = RECT{x, 188, x + kChipWidths[i], 214};
+    x += kChipWidths[i] + 8;
+  }
+}
 #endif
 
 void layout_win_controls(HWND hwnd) {
@@ -790,7 +808,7 @@ void layout_win_controls(HWND hwnd) {
   if (g_win.cmb_app_filter) {
     MoveWindow(g_win.cmb_app_filter, (w > 200) ? (w - 178) : 28, 154, 148, 120, TRUE);
   }
-  int y = 192;
+  int y = 224;
   int visible_count = 0;
   for (size_t i = 0; i < g_win.btn_releases.size(); i++) {
     if (!g_win.btn_releases[i]) continue;
@@ -899,7 +917,7 @@ void rebuild_release_buttons(HWND hwnd) {
   GetClientRect(hwnd, &rc);
   int w = rc.right - rc.left;
   if (w < 320) w = 320;
-  int y = 192;
+  int y = 224;
   for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
     const auto &app = g_win.snap.apps[i];
     if (!app_matches_query(app.installed_bins, app.port_open, g_win.app_filter,
@@ -1026,7 +1044,29 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
       hdc, win_search_box_rect(w), L"",
       g_win.search_query.empty() ? L"" : L" ", g_win.theme);
 
-  int y = 192;
+  {
+    const AppFilterCounts counts = compute_app_filter_counts(g_win.snap, g_win.search_query);
+    const size_t cnts[3] = {counts.all, counts.installed, counts.running};
+    RECT chip_rc[3];
+    compute_win_app_chip_rects(chip_rc);
+    const int active_ci = app_filter_index(g_win.app_filter);
+    for (int ci = 0; ci < 3; ci++) {
+      const std::wstring wlbl = utf8_to_wide(app_filter_chip_label(ci));
+      const std::wstring wcnt = std::to_wstring(static_cast<unsigned long long>(cnts[ci]));
+      nui::win32::draw_chip(hdc, chip_rc[ci], wlbl.c_str(), ci == active_ci, g_win.theme, wcnt.c_str());
+    }
+    const size_t vis = count_visible_apps(g_win.snap, g_win.app_filter, g_win.search_query);
+    if (w - 20 > chip_rc[2].right + 12) {
+      std::string match_str =
+          std::to_string(vis) + " / " + std::to_string(g_win.snap.apps.size()) + " apps";
+      SelectObject(hdc, g_win.theme.font_ui);
+      SetTextColor(hdc, p.text_muted);
+      RECT mrc = {chip_rc[2].right + 12, 188, w - 20, 214};
+      DrawTextA(hdc, match_str.c_str(), -1, &mrc, DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    }
+  }
+
+  int y = 224;
   int visible_apps = static_cast<int>(count_visible_apps(g_win.snap, g_win.app_filter, g_win.search_query));
   if (g_win.snap.apps.empty() || visible_apps == 0) {
     const EmptyStateCopy ac = g_win.snap.apps.empty()
@@ -1215,6 +1255,20 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
 #endif
 }
 
+void apply_win_app_filter(HWND hwnd, AppFilterMode mode) {
+  g_win.app_filter = mode;
+  if (g_win.cmb_app_filter) {
+    SendMessageW(g_win.cmb_app_filter, CB_SETCURSEL, app_filter_index(mode), 0);
+  }
+  const size_t visible = count_visible_apps(g_win.snap, g_win.app_filter, g_win.search_query);
+  g_win.status_text = format_app_search_status(
+      visible, g_win.snap.apps.size(), g_win.app_filter, g_win.search_query);
+  g_win.status_tone = (visible == 0U && !g_win.snap.apps.empty()) ? "warn" : "neutral";
+  rebuild_release_buttons(hwnd);
+  layout_win_controls(hwnd);
+  InvalidateRect(hwnd, nullptr, TRUE);
+}
+
 LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   switch (msg) {
     case WM_CREATE: {
@@ -1295,14 +1349,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       if (id == ID_CMB_APP_FILTER && HIWORD(wp) == CBN_SELCHANGE && g_win.cmb_app_filter) {
         int sel = static_cast<int>(SendMessageW(g_win.cmb_app_filter, CB_GETCURSEL, 0, 0));
-        g_win.app_filter = parse_app_filter_index(sel);
-        const size_t visible = count_visible_apps(g_win.snap, g_win.app_filter, g_win.search_query);
-        g_win.status_text = format_app_search_status(
-            visible, g_win.snap.apps.size(), g_win.app_filter, g_win.search_query);
-        g_win.status_tone = (visible == 0U && !g_win.snap.apps.empty()) ? "warn" : "neutral";
-        rebuild_release_buttons(hwnd);
-        layout_win_controls(hwnd);
-        InvalidateRect(hwnd, nullptr, TRUE);
+        apply_win_app_filter(hwnd, parse_app_filter_index(sel));
         return 0;
       }
       if (id == ID_BTN_LOAD_RELEASE_JSON) {
@@ -1533,12 +1580,23 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       break;
     }
     case WM_LBUTTONDOWN: {
+      const int mx = static_cast<int>(static_cast<short>(LOWORD(lp)));
+      const int my = static_cast<int>(static_cast<short>(HIWORD(lp)));
+      {
+        RECT chip_rc[3];
+        compute_win_app_chip_rects(chip_rc);
+        for (int ci = 0; ci < 3; ci++) {
+          if (mx >= chip_rc[ci].left && mx <= chip_rc[ci].right &&
+              my >= chip_rc[ci].top && my <= chip_rc[ci].bottom) {
+            apply_win_app_filter(hwnd, parse_app_filter_index(ci));
+            return 0;
+          }
+        }
+      }
       if (!g_win.search_query.empty() && g_win.edt_search) {
         RECT crc;
         GetClientRect(hwnd, &crc);
         const RECT clear_rc = win_search_clear_rect(win_search_box_rect(crc.right - crc.left));
-        const int mx = static_cast<int>(static_cast<short>(LOWORD(lp)));
-        const int my = static_cast<int>(static_cast<short>(HIWORD(lp)));
         if (mx >= clear_rc.left && mx <= clear_rc.right &&
             my >= clear_rc.top && my <= clear_rc.bottom) {
           SetWindowTextW(g_win.edt_search, L"");
@@ -1632,7 +1690,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
       L"NHubStudioWindow",
       L"nhub \x2014 N2FlowJS Hub v" NHUB_VERSION_STR,
       WS_OVERLAPPEDWINDOW,
-      CW_USEDEFAULT, CW_USEDEFAULT, 960, 872,
+      CW_USEDEFAULT, CW_USEDEFAULT, 960, 904,
       nullptr, nullptr, hInst, nullptr);
   if (!hwnd) return 1;
   ShowWindow(hwnd, nShow);
@@ -1659,6 +1717,8 @@ struct GtkHubState {
   GtkWidget *theme_btn = nullptr;
   GtkWidget *search_entry = nullptr;
   GtkWidget *filter_combo = nullptr;
+  std::vector<GtkWidget *> filter_chips;
+  GtkWidget *app_match_lbl = nullptr;
   GtkWidget *apps_box = nullptr;
   GtkWidget *kpi_count = nullptr;
   GtkWidget *kpi_running = nullptr;
@@ -1820,10 +1880,60 @@ void on_toggle_theme(GtkButton *, gpointer data) {
 
 void on_reload_registry(GtkButton *, gpointer data);
 
+void sync_gtk_app_filter_chips(GtkHubState *st, size_t visible) {
+  if (!st) return;
+  const AppFilterCounts counts = compute_app_filter_counts(st->snap, st->search_query);
+  const size_t cnts[3] = {counts.all, counts.installed, counts.running};
+  const size_t active_ci = static_cast<size_t>(app_filter_index(st->app_filter));
+  for (size_t i = 0U; i < st->filter_chips.size() && i < 3U; i++) {
+    if (!st->filter_chips[i]) continue;
+    std::string txt = app_filter_chip_label(static_cast<int>(i));
+    txt += "  (" + std::to_string(cnts[i]) + ")";
+    gtk_button_set_label(GTK_BUTTON(st->filter_chips[i]), txt.c_str());
+  }
+#ifdef NHUB_HAS_NUI
+  if (!st->filter_chips.empty()) {
+    nui::gtk3::set_active_chip(st->filter_chips.data(), st->filter_chips.size(), active_ci);
+  }
+#else
+  for (size_t i = 0U; i < st->filter_chips.size(); i++) {
+    if (!st->filter_chips[i]) continue;
+    gtk_widget_set_sensitive(st->filter_chips[i], i != active_ci ? TRUE : FALSE);
+  }
+#endif
+  if (st->app_match_lbl) {
+    std::string mlbl = std::to_string(visible) + " / " + std::to_string(st->snap.apps.size()) + " apps";
+    gtk_label_set_text(GTK_LABEL(st->app_match_lbl), mlbl.c_str());
+  }
+}
+
 void on_filter_changed(GtkComboBox *combo, gpointer data) {
   auto *st = static_cast<GtkHubState *>(data);
   if (!st || !combo) return;
   st->app_filter = parse_app_filter_index(gtk_combo_box_get_active(combo));
+  const size_t visible = populate_apps(st);
+  set_gtk_status(
+      st,
+      format_app_search_status(visible, st->snap.apps.size(), st->app_filter, st->search_query),
+      (visible == 0U && !st->snap.apps.empty()) ? "warn" : "neutral");
+}
+
+void on_gtk_filter_chip_clicked(GtkWidget *btn, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st || !btn) return;
+  int picked = -1;
+  for (size_t i = 0U; i < st->filter_chips.size(); i++) {
+    if (st->filter_chips[i] == btn) {
+      picked = static_cast<int>(i);
+      break;
+    }
+  }
+  if (picked < 0) return;
+  if (st->filter_combo && gtk_combo_box_get_active(GTK_COMBO_BOX(st->filter_combo)) != picked) {
+    gtk_combo_box_set_active(GTK_COMBO_BOX(st->filter_combo), picked);
+    return;
+  }
+  st->app_filter = parse_app_filter_index(picked);
   const size_t visible = populate_apps(st);
   set_gtk_status(
       st,
@@ -1985,6 +2095,7 @@ size_t populate_apps(GtkHubState *st) {
 #endif
     gtk_box_pack_start(GTK_BOX(st->apps_box), empty_box, TRUE, TRUE, 0);
   }
+  sync_gtk_app_filter_chips(st, visible_apps);
   gtk_widget_show_all(st->apps_box);
   return visible_apps;
 }
@@ -2507,6 +2618,30 @@ int main(int argc, char **argv) {
     gtk_box_pack_end(GTK_BOX(cov_row), cov_right, FALSE, FALSE, 0);
 #endif
     gtk_box_pack_start(GTK_BOX(body), cov_row, FALSE, FALSE, 0);
+
+    static const char *const kChipLabels[3] = {
+        app_filter_chip_label(0), app_filter_chip_label(1), app_filter_chip_label(2)};
+    st.app_match_lbl = gtk_label_new("0 / 0 apps");
+#ifdef NHUB_HAS_NUI
+    GtkWidget *chip_group = nui::gtk3::make_chip_group(kChipLabels, 3U, 0U, &st.filter_chips);
+    gtk_style_context_add_class(gtk_widget_get_style_context(st.app_match_lbl), "nui-muted");
+    GtkWidget *chip_row = nui::gtk3::make_toolbar(chip_group, st.app_match_lbl);
+#else
+    GtkWidget *chip_group = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    st.filter_chips.clear();
+    for (size_t ci = 0U; ci < 3U; ci++) {
+      GtkWidget *chip = gtk_button_new_with_label(kChipLabels[ci]);
+      gtk_box_pack_start(GTK_BOX(chip_group), chip, FALSE, FALSE, 0);
+      st.filter_chips.push_back(chip);
+    }
+    GtkWidget *chip_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_box_pack_start(GTK_BOX(chip_row), chip_group, TRUE, TRUE, 0);
+    gtk_box_pack_end(GTK_BOX(chip_row), st.app_match_lbl, FALSE, FALSE, 0);
+#endif
+    for (size_t ci = 0U; ci < st.filter_chips.size(); ci++) {
+      g_signal_connect(st.filter_chips[ci], "clicked", G_CALLBACK(on_gtk_filter_chip_clicked), &st);
+    }
+    gtk_box_pack_start(GTK_BOX(body), chip_row, FALSE, FALSE, 0);
   }
 
   st.apps_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);

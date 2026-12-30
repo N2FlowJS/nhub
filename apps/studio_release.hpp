@@ -582,6 +582,18 @@ enum class AppFilterMode {
   RUNNING = 2,
 };
 
+struct AppFilterCounts {
+  size_t all = 0U;
+  size_t installed = 0U;
+  size_t running = 0U;
+};
+
+inline int app_filter_index(AppFilterMode mode) {
+  if (mode == AppFilterMode::INSTALLED) return 1;
+  if (mode == AppFilterMode::RUNNING) return 2;
+  return 0;
+}
+
 inline AppFilterMode parse_app_filter_index(int index) {
   if (index == 1) return AppFilterMode::INSTALLED;
   if (index == 2) return AppFilterMode::RUNNING;
@@ -591,6 +603,12 @@ inline AppFilterMode parse_app_filter_index(int index) {
 inline const char *app_filter_label(AppFilterMode mode) {
   if (mode == AppFilterMode::INSTALLED) return "Installed Only";
   if (mode == AppFilterMode::RUNNING) return "Running Only";
+  return "All Apps";
+}
+
+inline const char *app_filter_chip_label(int index) {
+  if (index == 1) return "Installed";
+  if (index == 2) return "Running";
   return "All Apps";
 }
 
@@ -645,6 +663,25 @@ inline bool app_matches_query(size_t installed_bins,
                               const std::string &query) {
   return app_matches_filter(installed_bins, port_open, mode) &&
          app_matches_search(id, repo, description, port, query);
+}
+
+inline void tally_app_filter_counts(size_t installed_bins,
+                                    bool port_open,
+                                    const std::string &id,
+                                    const std::string &repo,
+                                    const std::string &description,
+                                    unsigned short port,
+                                    const std::string &query,
+                                    AppFilterCounts *out_counts) {
+  if (!out_counts) return;
+  if (!app_matches_search(id, repo, description, port, query)) return;
+  out_counts->all++;
+  if (app_matches_filter(installed_bins, port_open, AppFilterMode::INSTALLED)) {
+    out_counts->installed++;
+  }
+  if (app_matches_filter(installed_bins, port_open, AppFilterMode::RUNNING)) {
+    out_counts->running++;
+  }
 }
 
 inline EmptyStateCopy filtered_apps_empty_state_copy(AppFilterMode mode, const std::string &query = "") {

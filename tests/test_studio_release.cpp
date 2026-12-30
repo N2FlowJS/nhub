@@ -474,7 +474,7 @@ int main() {
     CHECK(!fallback.selected);
   }
 
-  /* Shared App Search status telemetry */
+  /* Shared App Search & Filter Chip telemetry */
   {
     CHECK(format_app_search_status(2U, 4U, AppFilterMode::ALL, " nbase ") ==
           "Showing 2 / 4 apps matching \"nbase\".");
@@ -482,6 +482,29 @@ int main() {
           "Showing 1 / 4 apps (Running Only).");
     CHECK(format_app_search_status(0U, 4U, AppFilterMode::INSTALLED, "xyz") ==
           "Showing 0 / 4 apps (Installed Only) matching \"xyz\".");
+
+    CHECK(app_filter_index(AppFilterMode::ALL) == 0);
+    CHECK(app_filter_index(AppFilterMode::INSTALLED) == 1);
+    CHECK(app_filter_index(AppFilterMode::RUNNING) == 2);
+    CHECK(std::strcmp(app_filter_chip_label(0), "All Apps") == 0);
+    CHECK(std::strcmp(app_filter_chip_label(1), "Installed") == 0);
+    CHECK(std::strcmp(app_filter_chip_label(2), "Running") == 0);
+    CHECK(std::strcmp(app_filter_chip_label(99), "All Apps") == 0);
+
+    AppFilterCounts counts;
+    tally_app_filter_counts(2U, true, "nbase", "N2FlowJS/nbase", "Vector DB", 1307U, "", &counts);
+    tally_app_filter_counts(1U, false, "nflow", "N2FlowJS/nflow", "AI Gateway", 8080U, "", &counts);
+    tally_app_filter_counts(0U, false, "nui", "N2FlowJS/nui", "Design System", 0U, "", &counts);
+    CHECK(counts.all == 3U);
+    CHECK(counts.installed == 2U);
+    CHECK(counts.running == 1U);
+
+    AppFilterCounts filtered;
+    tally_app_filter_counts(2U, true, "nbase", "N2FlowJS/nbase", "Vector DB", 1307U, " nflow ", &filtered);
+    tally_app_filter_counts(1U, false, "nflow", "N2FlowJS/nflow", "AI Gateway", 8080U, " nflow ", &filtered);
+    CHECK(filtered.all == 1U);
+    CHECK(filtered.installed == 1U);
+    CHECK(filtered.running == 0U);
   }
 
   std::remove(valid_reg.c_str());
