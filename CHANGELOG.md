@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-30
+
 ### Added
 - **AV-Safe GitHub Release App Installer (`nhub-cli install` & `nhub-studio` `Install`/`Update`) + Official N2FlowJS Icons (`assets/`, `src/app_installer.h`, `apps/nhub_cli.c`, `apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `packaging/`, `CMakeLists.txt`, `tests/`)**:
   - Added official N2FlowJS icons (`assets/nhub.ico`, `assets/nhub-256.png`, `assets/nhub.svg`) wired into Windows PE resources (`1 ICON` via `nhub.rc.in`), NSIS installer & shortcuts (`MUI_ICON`/`DisplayIcon`), Linux desktop entry (`packaging/linux/nhub-studio.desktop` + `share/icons/hicolor/256x256/apps/nhub.png`), and runtime desktop window icons (`gtk_window_set_icon_from_file()` on Linux GTK3 and `WM_SETICON`/`wc.hIcon` on Windows Win32).
