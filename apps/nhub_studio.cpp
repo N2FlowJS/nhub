@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <string>
 #include <sys/stat.h>
@@ -50,6 +51,7 @@ struct AppViewItem {
   std::string daemon_bin;
   std::string daemon_path;
   std::string resolved_bin_dir;
+  std::string installed_version;
   std::string description;
   std::string releases_url;
 };
@@ -124,6 +126,86 @@ std::string join_names(const std::vector<std::string> &items) {
   return out;
 }
 
+std::string probe_binary_version(const std::string &exe_path) {
+  if (exe_path.empty()) return "";
+  uint64_t fsz = 0ULL;
+  if (!nhub_probe_regular_file_size(exe_path.c_str(), &fsz) || fsz == 0ULL) {
+    return "";
+  }
+#ifdef _WIN32
+  SECURITY_ATTRIBUTES sa;
+  std::memset(&sa, 0, sizeof(sa));
+  sa.nLength = static_cast<DWORD>(sizeof(sa));
+  sa.bInheritHandle = TRUE;
+  HANDLE hread = nullptr;
+  HANDLE hwrite = nullptr;
+  if (!CreatePipe(&hread, &hwrite, &sa, 0)) return "";
+  SetHandleInformation(hread, HANDLE_FLAG_INHERIT, 0);
+
+  STARTUPINFOA si;
+  std::memset(&si, 0, sizeof(si));
+  si.cb = static_cast<DWORD>(sizeof(si));
+  si.dwFlags = STARTF_USESTDHANDLES;
+  si.hStdOutput = hwrite;
+  si.hStdError = hwrite;
+  PROCESS_INFORMATION pi;
+  std::memset(&pi, 0, sizeof(pi));
+  std::string cmd = "\"" + exe_path + "\" --version";
+  std::vector<char> cmd_buf(cmd.begin(), cmd.end());
+  cmd_buf.push_back('\0');
+  BOOL ok = CreateProcessA(
+      exe_path.c_str(), cmd_buf.data(), nullptr, nullptr, TRUE,
+      CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+  CloseHandle(hwrite);
+  std::string captured;
+  if (ok) {
+    (void)WaitForSingleObject(pi.hProcess, 1500);
+    char buf[256];
+    DWORD avail = 0;
+    while (PeekNamedPipe(hread, nullptr, 0, nullptr, &avail, nullptr) && avail > 0 &&
+           captured.size() < 512U) {
+      DWORD got = 0;
+      DWORD to_read = avail < sizeof(buf) ? avail : static_cast<DWORD>(sizeof(buf));
+      if (!ReadFile(hread, buf, to_read, &got, nullptr) || got == 0) break;
+      captured.append(buf, got);
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+  }
+  CloseHandle(hread);
+  return extract_semver_from_version_output(captured);
+#else
+  if (access(exe_path.c_str(), X_OK) != 0) return "";
+  int fds[2] = {-1, -1};
+  if (pipe(fds) != 0) return "";
+  pid_t pid = fork();
+  if (pid < 0) {
+    close(fds[0]);
+    close(fds[1]);
+    return "";
+  }
+  if (pid == 0) {
+    close(fds[0]);
+    (void)dup2(fds[1], STDOUT_FILENO);
+    (void)dup2(fds[1], STDERR_FILENO);
+    close(fds[1]);
+    execl(exe_path.c_str(), exe_path.c_str(), "--version", static_cast<char *>(nullptr));
+    _exit(127);
+  }
+  close(fds[1]);
+  std::string captured;
+  char buf[256];
+  ssize_t n = 0;
+  while (captured.size() < 512U && (n = read(fds[0], buf, sizeof(buf))) > 0) {
+    captured.append(buf, static_cast<size_t>(n));
+  }
+  close(fds[0]);
+  int status = 0;
+  (void)waitpid(pid, &status, 0);
+  return extract_semver_from_version_output(captured);
+#endif
+}
+
 struct HubSnapshot {
   std::string organization = "N2FlowJS";
   std::string source = "built-in";
@@ -133,6 +215,67 @@ struct HubSnapshot {
   size_t total_running = 0U;
   std::vector<AppViewItem> apps;
 };
+
+void populate_local_versions(
+    HubSnapshot *snap,
+    std::map<std::string, AppRowUpdateState> *row_updates) {
+  if (row_updates) {
+    auto &self_st = (*row_updates)["nhub"];
+    self_st.local_version = NHUB_VERSION_STR;
+  }
+  if (!snap) return;
+  for (auto &app : snap->apps) {
+    std::string ver;
+    if (app.installed_bins > 0U && !app.resolved_bin_dir.empty()) {
+      for (const auto &bname : app.installed_names) {
+        if (bname.find("-cli") != std::string::npos) {
+          ver = probe_binary_version(join_path_in_dir(app.resolved_bin_dir, bname.c_str()));
+          if (!ver.empty()) break;
+        }
+      }
+      if (ver.empty() && !app.daemon_path.empty()) {
+        ver = probe_binary_version(app.daemon_path);
+      }
+      if (ver.empty() && !app.studio_path.empty()) {
+        ver = probe_binary_version(app.studio_path);
+      }
+    }
+    app.installed_version = ver;
+    if (row_updates) {
+      auto &st = (*row_updates)[app.id];
+      st.local_version = ver;
+      if (app.installed_bins == 0U && st.phase == RowUpdatePhase::UP_TO_DATE) {
+        st.phase = RowUpdatePhase::IDLE;
+      }
+    }
+  }
+}
+
+void apply_row_check_result(
+    std::map<std::string, AppRowUpdateState> *row_updates,
+    const nhub_release_check_result_t &res,
+    size_t installed_bins,
+    bool is_self) {
+  if (!row_updates || res.app_id[0] == '\0') return;
+  auto &st = (*row_updates)[res.app_id];
+  if (res.current_version[0] != '\0') {
+    st.local_version = res.current_version;
+  }
+  if (!res.ok) {
+    st.phase = RowUpdatePhase::FAILED;
+    st.detail = res.error[0] ? res.error : "release check failed";
+    return;
+  }
+  st.latest_tag = res.latest_tag;
+  st.detail.clear();
+  if (!is_self && installed_bins == 0U) {
+    st.phase = RowUpdatePhase::UPDATE_AVAILABLE;
+  } else if (res.update_available) {
+    st.phase = RowUpdatePhase::UPDATE_AVAILABLE;
+  } else {
+    st.phase = RowUpdatePhase::UP_TO_DATE;
+  }
+}
 
 std::string resolve_app_bin_dir(const nhub_registry_app_t *a, const std::string &primary_dir,
                                 bool is_windows, bool allow_prefix_fallback) {
@@ -695,14 +838,19 @@ constexpr int ID_BTN_ASSET_PREV = 114;
 constexpr int ID_BTN_ASSET_NEXT = 115;
 constexpr int ID_BTN_LIVE_PROBE_SWITCH = 116;
 constexpr int ID_BTN_SELF_UPDATE = 117;
+constexpr int ID_BTN_CHECK_ALL = 118;
+constexpr int ID_BTN_SELF_CHECK = 119;
+constexpr int ID_BTN_SELF_RELEASES = 120;
 constexpr int ID_BTN_BASE = 200;
 constexpr int ID_BTN_LAUNCH_BASE = 300;
 constexpr int ID_BTN_DAEMON_BASE = 450;
 constexpr int ID_BTN_INSTALL_BASE = 600;
+constexpr int ID_BTN_CHECK_BASE = 750;
 constexpr UINT_PTR ID_TIMER_REFRESH = 401;
 constexpr UINT_PTR ID_TIMER_QUICK_PROBE = 402;
 constexpr UINT WM_APP_INSTALL_DONE = WM_APP + 1;
 constexpr UINT WM_APP_SELF_UPDATE_DONE = WM_APP + 2;
+constexpr UINT WM_APP_ROW_CHECK_DONE = WM_APP + 3;
 
 struct WinInstallDonePayload {
   std::string app_id;
@@ -713,12 +861,24 @@ struct WinSelfUpdateDonePayload {
   nhub_self_update_result_t result;
 };
 
+struct WinRowCheckDonePayload {
+  nhub_release_check_result_t result;
+  bool is_self = false;
+  bool from_check_all = false;
+  bool is_last_in_batch = false;
+  size_t batch_total = 0U;
+  size_t batch_updates = 0U;
+  size_t batch_errors = 0U;
+};
+
 struct WinState {
   bool dark = false;
   bool live_probe_enabled = true;
   bool install_busy = false;
+  bool check_all_busy = false;
   bool busy_self_update = false;
   std::string busy_target;
+  std::map<std::string, AppRowUpdateState> row_updates;
   std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
   HubCliOptions opts;
   HubSnapshot snap;
@@ -738,7 +898,10 @@ struct WinState {
   HWND btn_verify = nullptr;
   HWND btn_registry = nullptr;
   HWND btn_reload = nullptr;
+  HWND btn_check_all = nullptr;
+  HWND btn_self_check = nullptr;
   HWND btn_self_update = nullptr;
+  HWND btn_self_releases = nullptr;
   HWND btn_theme = nullptr;
   HWND btn_open_release = nullptr;
   HWND btn_open_download = nullptr;
@@ -753,6 +916,7 @@ struct WinState {
   static constexpr size_t kWinAssetPageSize = 3U;
   std::vector<HWND> btn_releases;
   std::vector<HWND> btn_installs;
+  std::vector<HWND> btn_checks;
   std::vector<HWND> btn_launches;
   std::vector<HWND> btn_daemons;
 };
@@ -836,11 +1000,11 @@ void layout_win_controls(HWND hwnd) {
     MoveWindow(g_win.btn_registry, w - 348, 22, 74, 26, TRUE);
   }
   if (g_win.btn_reload) {
-    MoveWindow(g_win.btn_reload, w - 268, 22, 72, 26, TRUE);
+    MoveWindow(g_win.btn_reload, w - 278, 22, 72, 26, TRUE);
   }
-  if (g_win.btn_self_update) {
-    MoveWindow(g_win.btn_self_update, w - 190, 22, 90, 26, TRUE);
-    EnableWindow(g_win.btn_self_update, g_win.install_busy ? FALSE : TRUE);
+  if (g_win.btn_check_all) {
+    MoveWindow(g_win.btn_check_all, w - 200, 22, 100, 26, TRUE);
+    EnableWindow(g_win.btn_check_all, g_win.check_all_busy ? FALSE : TRUE);
   }
   if (g_win.btn_theme) {
     MoveWindow(g_win.btn_theme, w - 94, 22, 74, 26, TRUE);
@@ -865,27 +1029,51 @@ void layout_win_controls(HWND hwnd) {
     ShowWindow(g_win.btn_live_probe, sw_show);
     MoveWindow(g_win.btn_live_probe, sw_x, 189, 156, 24, TRUE);
   }
-  int y = 224;
+  /* Dedicated Self Card for nhub itself (y = 224..306) */
+  if (g_win.btn_self_releases) {
+    MoveWindow(g_win.btn_self_releases, w - 126, 244, 90, 28, TRUE);
+  }
+  if (g_win.btn_self_update) {
+    MoveWindow(g_win.btn_self_update, w - 210, 244, 78, 28, TRUE);
+    EnableWindow(g_win.btn_self_update, g_win.install_busy ? FALSE : TRUE);
+  }
+  if (g_win.btn_self_check) {
+    const auto sit = g_win.row_updates.find("nhub");
+    const bool self_checking = (sit != g_win.row_updates.end() && sit->second.phase == RowUpdatePhase::CHECKING);
+    MoveWindow(g_win.btn_self_check, w - 286, 244, 70, 28, TRUE);
+    EnableWindow(g_win.btn_self_check, (self_checking || g_win.install_busy) ? FALSE : TRUE);
+  }
+  int y = 316;
   int visible_count = 0;
   for (size_t i = 0; i < g_win.btn_releases.size(); i++) {
     if (!g_win.btn_releases[i]) continue;
     visible_count++;
-    MoveWindow(g_win.btn_releases[i], w - 126, y + 24, 90, 28, TRUE);
+    MoveWindow(g_win.btn_releases[i], w - 126, y + 18, 90, 28, TRUE);
     int bx = w - 126;
     if (i < g_win.btn_installs.size() && g_win.btn_installs[i]) {
       bx -= 84;
-      MoveWindow(g_win.btn_installs[i], bx, y + 24, 78, 28, TRUE);
+      MoveWindow(g_win.btn_installs[i], bx, y + 18, 78, 28, TRUE);
       EnableWindow(g_win.btn_installs[i], g_win.install_busy ? FALSE : TRUE);
+    }
+    if (i < g_win.btn_checks.size() && g_win.btn_checks[i]) {
+      bx -= 76;
+      MoveWindow(g_win.btn_checks[i], bx, y + 18, 70, 28, TRUE);
+      bool row_checking = false;
+      if (i < g_win.snap.apps.size()) {
+        const auto rit = g_win.row_updates.find(g_win.snap.apps[i].id);
+        row_checking = (rit != g_win.row_updates.end() && rit->second.phase == RowUpdatePhase::CHECKING);
+      }
+      EnableWindow(g_win.btn_checks[i], row_checking ? FALSE : TRUE);
     }
     if (i < g_win.btn_launches.size() && g_win.btn_launches[i]) {
       bx -= 88;
-      MoveWindow(g_win.btn_launches[i], bx, y + 24, 82, 28, TRUE);
+      MoveWindow(g_win.btn_launches[i], bx, y + 18, 82, 28, TRUE);
     }
     if (i < g_win.btn_daemons.size() && g_win.btn_daemons[i]) {
       bx -= 80;
-      MoveWindow(g_win.btn_daemons[i], bx, y + 24, 74, 28, TRUE);
+      MoveWindow(g_win.btn_daemons[i], bx, y + 18, 74, 28, TRUE);
     }
-    y += 116;
+    y += 132;
   }
   if (visible_count == 0) {
     y += 116;
@@ -945,6 +1133,10 @@ void rebuild_release_buttons(HWND hwnd) {
     if (b) DestroyWindow(b);
   }
   g_win.btn_installs.clear();
+  for (HWND b : g_win.btn_checks) {
+    if (b) DestroyWindow(b);
+  }
+  g_win.btn_checks.clear();
   for (HWND b : g_win.btn_launches) {
     if (b) DestroyWindow(b);
   }
@@ -985,13 +1177,14 @@ void rebuild_release_buttons(HWND hwnd) {
   GetClientRect(hwnd, &rc);
   int w = rc.right - rc.left;
   if (w < 320) w = 320;
-  int y = 224;
+  int y = 316;
   for (size_t i = 0; i < g_win.snap.apps.size(); i++) {
     const auto &app = g_win.snap.apps[i];
     if (!app_matches_query(app.installed_bins, app.port_open, g_win.app_filter,
                            app.id, app.repo, app.description, app.port, g_win.search_query)) {
       g_win.btn_daemons.push_back(nullptr);
       g_win.btn_launches.push_back(nullptr);
+      g_win.btn_checks.push_back(nullptr);
       g_win.btn_installs.push_back(nullptr);
       g_win.btn_releases.push_back(nullptr);
       continue;
@@ -1000,25 +1193,28 @@ void rebuild_release_buttons(HWND hwnd) {
     HWND db = nullptr;
     if (!g_win.snap.apps[i].daemon_path.empty() && !g_win.snap.apps[i].port_open) {
       db = make_win_button(hwnd, L"Start", ID_BTN_DAEMON_BASE + static_cast<int>(i),
-                           w - (has_launch ? 382 : 292), y + 24, 74, 28);
+                           w - (has_launch ? 458 : 368), y + 18, 74, 28);
     }
     g_win.btn_daemons.push_back(db);
     HWND lb = nullptr;
     if (has_launch) {
       lb = make_win_button(hwnd, L"Launch", ID_BTN_LAUNCH_BASE + static_cast<int>(i),
-                           w - 298, y + 24, 82, 28);
+                           w - 374, y + 18, 82, 28);
     }
     g_win.btn_launches.push_back(lb);
+    HWND cb = make_win_button(hwnd, L"Check", ID_BTN_CHECK_BASE + static_cast<int>(i),
+                              w - 286, y + 18, 70, 28);
+    g_win.btn_checks.push_back(cb);
     const std::wstring w_inst_lbl =
         utf8_to_wide(app_install_button_label(app.installed_bins, app.target_bins));
     HWND ib = make_win_button(hwnd, w_inst_lbl.c_str(), ID_BTN_INSTALL_BASE + static_cast<int>(i),
-                              w - 210, y + 24, 78, 28);
+                              w - 210, y + 18, 78, 28);
     if (ib && g_win.install_busy) EnableWindow(ib, FALSE);
     g_win.btn_installs.push_back(ib);
     HWND b = make_win_button(hwnd, L"Releases", ID_BTN_BASE + static_cast<int>(i),
-                             w - 126, y + 24, 90, 28);
+                             w - 126, y + 18, 90, 28);
     g_win.btn_releases.push_back(b);
-    y += 116;
+    y += 132;
   }
   y += 20;
   if (g_win.release.active) {
@@ -1156,7 +1352,40 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     }
   }
 
-  int y = 224;
+  /* Dedicated Self Card for nhub itself (y = 224..306) */
+  {
+    RECT scard = {20, 224, w - 20, 306};
+    nui::win32::draw_card(hdc, scard, p);
+    AppRowUpdateState self_st;
+    auto sit = g_win.row_updates.find("nhub");
+    if (sit != g_win.row_updates.end()) {
+      self_st = sit->second;
+    } else {
+      self_st.local_version = NHUB_VERSION_STR;
+    }
+    const RowUpdateBadgeCopy scopy = format_row_update_status("nhub", true, 2U, 2U, self_st);
+    const int sright = (w > 360) ? (w - 298) : (w - 36);
+    RECT sitem_rc = {32, 232, sright, 284};
+    std::wstring sw_title = utf8_to_wide("nhub (This App)  \xE2\x80\x94  N2FlowJS/nhub");
+    std::wstring sw_sub = utf8_to_wide(scopy.detail);
+    std::wstring sw_badge = utf8_to_wide(scopy.badge);
+    nui::win32::draw_list_item(
+        hdc,
+        sitem_rc,
+        sw_title.c_str(),
+        sw_sub.c_str(),
+        sw_badge.c_str(),
+        nui_tone_from_name(scopy.tone),
+        g_win.theme,
+        self_st.phase == RowUpdatePhase::UPDATE_AVAILABLE ||
+            self_st.phase == RowUpdatePhase::RESTART_REQUIRED);
+    if (self_st.phase == RowUpdatePhase::CHECKING || self_st.phase == RowUpdatePhase::UPDATING) {
+      RECT ssk = {36, 288, w - 36, 300};
+      nui::win32::draw_skeleton_lines(hdc, ssk, 1U, g_win.theme, 10, 2);
+    }
+  }
+
+  int y = 316;
   int visible_apps = static_cast<int>(count_visible_apps(g_win.snap, g_win.app_filter, g_win.search_query));
   if (g_win.snap.apps.empty() || visible_apps == 0) {
     const EmptyStateCopy ac = g_win.snap.apps.empty()
@@ -1175,16 +1404,16 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
         continue;
       }
       const auto &app = g_win.snap.apps[i];
-      RECT card = {20, y, w - 20, y + 102};
+      RECT card = {20, y, w - 20, y + 122};
       nui::win32::draw_card(hdc, card, p);
       const bool has_launch = !app.studio_path.empty();
       const bool has_start = (!app.daemon_path.empty() && !app.port_open);
-      int right_pad = 224 + (has_launch ? 90 : 0) + (has_start ? 82 : 0);
+      int right_pad = 300 + (has_launch ? 90 : 0) + (has_start ? 82 : 0);
       int dright = (w > right_pad + 96) ? (w - right_pad) : (w - 36);
       const AppListItemCopy item = format_app_list_item(
           app.id, app.repo, app.port, app.port_open, app.installed_bins, app.target_bins,
           format_app_detail(app));
-      RECT item_rc = {32, y + 8, (dright > 64) ? (dright - 4) : (w - 32), y + 60};
+      RECT item_rc = {32, y + 6, (dright > 64) ? (dright - 4) : (w - 32), y + 54};
       std::wstring w_title = utf8_to_wide(item.title);
       std::wstring w_sub = utf8_to_wide(item.subtitle);
       std::wstring w_badge = utf8_to_wide(item.badge);
@@ -1197,11 +1426,37 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
           nui_tone_from_name(item.tone),
           g_win.theme,
           item.selected);
+      /* Per-row independent update status line */
+      AppRowUpdateState rst;
+      auto rit = g_win.row_updates.find(app.id);
+      if (rit != g_win.row_updates.end()) {
+        rst = rit->second;
+      } else {
+        rst.local_version = app.installed_version;
+      }
+      const RowUpdateBadgeCopy rcopy = format_row_update_status(
+          app.id, false, app.installed_bins, app.target_bins, rst);
+      RECT rbadge_rc = {36, y + 58, 162, y + 80};
+      std::wstring w_rbadge = utf8_to_wide(rcopy.badge);
+      nui::win32::draw_badge_tone(
+          hdc, rbadge_rc, w_rbadge.c_str(), g_win.theme.font_bold, p,
+          nui_tone_from_name(rcopy.tone));
+      if (rst.phase == RowUpdatePhase::CHECKING || rst.phase == RowUpdatePhase::UPDATING) {
+        RECT rsk = {172, y + 63, w - 36, y + 76};
+        nui::win32::draw_skeleton_lines(hdc, rsk, 1U, g_win.theme, 11, 2);
+      } else {
+        RECT rtxt = {172, y + 58, w - 36, y + 80};
+        SelectObject(hdc, g_win.theme.font_ui);
+        SetTextColor(hdc, p.text_muted);
+        std::wstring w_rdet = utf8_to_wide(rcopy.detail);
+        DrawTextW(hdc, w_rdet.c_str(), -1, &rtxt,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+      }
       wchar_t w_plbl[64] = {0};
       std::swprintf(w_plbl, sizeof(w_plbl) / sizeof(w_plbl[0]), L"Installed Bins (%llu/%llu)",
                     static_cast<unsigned long long>(app.installed_bins),
                     static_cast<unsigned long long>(app.target_bins));
-      RECT aprog = {36, y + 66, w - 36, y + 94};
+      RECT aprog = {36, y + 86, w - 36, y + 114};
       if (is_app_install_busy(g_win.install_busy, g_win.busy_self_update, g_win.busy_target, app.id)) {
         RECT sk_rc = {aprog.left, aprog.top + 2, aprog.right, aprog.bottom - 2};
         nui::win32::draw_skeleton_lines(hdc, sk_rc, 2U, g_win.theme, 9, 4);
@@ -1211,7 +1466,7 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
             compute_install_percent(app.installed_bins, app.target_bins),
             g_win.theme);
       }
-      y += 116;
+      y += 132;
     }
   }
   {
@@ -1375,7 +1630,10 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       g_win.btn_verify = make_win_button(hwnd, L"Verify File", ID_BTN_VERIFY_FILE, 0, 0, 82, 26);
       g_win.btn_registry = make_win_button(hwnd, L"Registry", ID_BTN_LOAD_REGISTRY, 0, 0, 74, 26);
       g_win.btn_reload = make_win_button(hwnd, L"Reload", ID_BTN_RELOAD, 0, 0, 72, 26);
-      g_win.btn_self_update = make_win_button(hwnd, L"Update Hub", ID_BTN_SELF_UPDATE, 0, 0, 90, 26);
+      g_win.btn_check_all = make_win_button(hwnd, L"Check Updates", ID_BTN_CHECK_ALL, 0, 0, 100, 26);
+      g_win.btn_self_check = make_win_button(hwnd, L"Check", ID_BTN_SELF_CHECK, 0, 0, 70, 28);
+      g_win.btn_self_update = make_win_button(hwnd, L"Update", ID_BTN_SELF_UPDATE, 0, 0, 78, 28);
+      g_win.btn_self_releases = make_win_button(hwnd, L"Releases", ID_BTN_SELF_RELEASES, 0, 0, 90, 28);
       g_win.btn_theme = make_win_button(hwnd, L"Dark", ID_BTN_THEME, 0, 0, 90, 26);
 #ifdef NHUB_HAS_NUI
       g_win.edt_search = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
@@ -1563,6 +1821,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       if (id == ID_BTN_RELOAD) {
         g_win.snap = load_hub_snapshot(g_win.opts.registry_path.c_str(), g_win.opts.bin_dir.c_str(), !g_win.opts.custom_bin_dir);
+        populate_local_versions(&g_win.snap, &g_win.row_updates);
         g_win.release = load_release_view(g_win.opts);
         g_win.asset_page = find_selected_release_asset_page(g_win.release, WinState::kWinAssetPageSize);
         g_win.status_text = "Reloaded registry and probed localhost service ports.";
@@ -1572,12 +1831,124 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
+      if (id == ID_BTN_SELF_RELEASES) {
+#ifdef NHUB_HAS_NUI
+        (void)nui::win32::open_url_safe("https://github.com/N2FlowJS/nhub/releases");
+#endif
+        g_win.status_text = "Opened nhub releases page.";
+        g_win.status_tone = "neutral";
+        InvalidateRect(hwnd, nullptr, TRUE);
+        return 0;
+      }
+      if (id == ID_BTN_SELF_CHECK) {
+        auto &self_st = g_win.row_updates["nhub"];
+        if (self_st.phase == RowUpdatePhase::CHECKING || g_win.install_busy) return 0;
+        self_st.local_version = NHUB_VERSION_STR;
+        self_st.phase = RowUpdatePhase::CHECKING;
+        self_st.detail.clear();
+        g_win.status_text = "Checking N2FlowJS/nhub for updates...";
+        g_win.status_tone = "neutral";
+        layout_win_controls(hwnd);
+        InvalidateRect(hwnd, nullptr, TRUE);
+        auto alive = g_win.alive;
+        std::thread([hwnd, alive]() {
+          nhub_registry_app_t self_app;
+          nhub_self_app_entry(&self_app);
+          auto *payload = new WinRowCheckDonePayload();
+          payload->is_self = true;
+          (void)nhub_check_app_release(&self_app, NHUB_VERSION_STR, nullptr, &payload->result);
+          if (alive && alive->load()) {
+            if (!PostMessageW(hwnd, WM_APP_ROW_CHECK_DONE, 0, reinterpret_cast<LPARAM>(payload))) {
+              delete payload;
+            }
+          } else {
+            delete payload;
+          }
+        }).detach();
+        return 0;
+      }
+      if (id == ID_BTN_CHECK_ALL) {
+        if (g_win.check_all_busy) return 0;
+        g_win.check_all_busy = true;
+        auto &self_st = g_win.row_updates["nhub"];
+        self_st.local_version = NHUB_VERSION_STR;
+        if (self_st.phase != RowUpdatePhase::UPDATING) {
+          self_st.phase = RowUpdatePhase::CHECKING;
+          self_st.detail.clear();
+        }
+        struct CheckItem {
+          nhub_registry_app_t reg_app;
+          std::string cur_ver;
+          bool is_self = false;
+        };
+        std::vector<CheckItem> items;
+        {
+          CheckItem ci;
+          nhub_self_app_entry(&ci.reg_app);
+          ci.cur_ver = NHUB_VERSION_STR;
+          ci.is_self = true;
+          items.push_back(ci);
+        }
+        for (const auto &app : g_win.snap.apps) {
+          auto &rst = g_win.row_updates[app.id];
+          rst.local_version = app.installed_version;
+          if (rst.phase != RowUpdatePhase::UPDATING) {
+            rst.phase = RowUpdatePhase::CHECKING;
+            rst.detail.clear();
+          }
+          CheckItem ci;
+          if (lookup_registry_app_for_install(g_win.opts.registry_path, app, &ci.reg_app)) {
+            ci.cur_ver = app.installed_version;
+            ci.is_self = false;
+            items.push_back(ci);
+          }
+        }
+        g_win.status_text = "Checking GitHub Releases for nhub and all apps...";
+        g_win.status_tone = "neutral";
+        layout_win_controls(hwnd);
+        InvalidateRect(hwnd, nullptr, TRUE);
+        auto alive = g_win.alive;
+        std::thread([hwnd, alive, items]() {
+          size_t updates = 0U;
+          size_t errs = 0U;
+          for (size_t idx = 0U; idx < items.size(); ++idx) {
+            auto *payload = new WinRowCheckDonePayload();
+            payload->is_self = items[idx].is_self;
+            payload->from_check_all = true;
+            payload->is_last_in_batch = (idx + 1U == items.size());
+            payload->batch_total = items.size();
+            const char *cv = items[idx].cur_ver.empty() ? nullptr : items[idx].cur_ver.c_str();
+            (void)nhub_check_app_release(&items[idx].reg_app, cv, nullptr, &payload->result);
+            if (!payload->result.ok) {
+              errs++;
+            } else if (payload->result.update_available) {
+              updates++;
+            }
+            payload->batch_updates = updates;
+            payload->batch_errors = errs;
+            if (alive && alive->load()) {
+              if (!PostMessageW(hwnd, WM_APP_ROW_CHECK_DONE, 0, reinterpret_cast<LPARAM>(payload))) {
+                delete payload;
+              }
+            } else {
+              delete payload;
+              return;
+            }
+          }
+        }).detach();
+        return 0;
+      }
       if (id == ID_BTN_SELF_UPDATE) {
         if (g_win.install_busy) return 0;
         g_win.install_busy = true;
         g_win.busy_self_update = true;
         g_win.busy_target = "nhub";
+        auto &self_st = g_win.row_updates["nhub"];
+        self_st.local_version = NHUB_VERSION_STR;
+        self_st.phase = RowUpdatePhase::UPDATING;
+        self_st.detail.clear();
         if (g_win.btn_self_update) EnableWindow(g_win.btn_self_update, FALSE);
+        if (g_win.btn_self_check) EnableWindow(g_win.btn_self_check, FALSE);
         for (HWND b : g_win.btn_installs) {
           if (b) EnableWindow(b, FALSE);
         }
@@ -1713,6 +2084,42 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
+      if (id >= ID_BTN_CHECK_BASE &&
+          static_cast<size_t>(id - ID_BTN_CHECK_BASE) < g_win.snap.apps.size()) {
+        const AppViewItem app = g_win.snap.apps[static_cast<size_t>(id - ID_BTN_CHECK_BASE)];
+        auto &rst = g_win.row_updates[app.id];
+        if (rst.phase == RowUpdatePhase::CHECKING || rst.phase == RowUpdatePhase::UPDATING) return 0;
+        nhub_registry_app_t reg_app;
+        if (!lookup_registry_app_for_install(g_win.opts.registry_path, app, &reg_app)) {
+          rst.phase = RowUpdatePhase::FAILED;
+          rst.detail = "Cannot resolve registry entry for " + app.id + ".";
+          InvalidateRect(hwnd, nullptr, TRUE);
+          return 0;
+        }
+        rst.local_version = app.installed_version;
+        rst.phase = RowUpdatePhase::CHECKING;
+        rst.detail.clear();
+        g_win.status_text = "Checking GitHub Releases for " + app.id + "...";
+        g_win.status_tone = "neutral";
+        layout_win_controls(hwnd);
+        InvalidateRect(hwnd, nullptr, TRUE);
+        auto alive = g_win.alive;
+        std::string cur_ver = app.installed_version;
+        std::thread([hwnd, alive, reg_app, cur_ver]() {
+          auto *payload = new WinRowCheckDonePayload();
+          payload->is_self = false;
+          const char *cv = cur_ver.empty() ? nullptr : cur_ver.c_str();
+          (void)nhub_check_app_release(&reg_app, cv, nullptr, &payload->result);
+          if (alive && alive->load()) {
+            if (!PostMessageW(hwnd, WM_APP_ROW_CHECK_DONE, 0, reinterpret_cast<LPARAM>(payload))) {
+              delete payload;
+            }
+          } else {
+            delete payload;
+          }
+        }).detach();
+        return 0;
+      }
       if (id >= ID_BTN_INSTALL_BASE &&
           static_cast<size_t>(id - ID_BTN_INSTALL_BASE) < g_win.snap.apps.size()) {
         if (g_win.install_busy) return 0;
@@ -1727,6 +2134,9 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g_win.install_busy = true;
         g_win.busy_self_update = false;
         g_win.busy_target = app.id;
+        auto &rst = g_win.row_updates[app.id];
+        rst.phase = RowUpdatePhase::UPDATING;
+        rst.detail.clear();
         if (g_win.btn_self_update) EnableWindow(g_win.btn_self_update, FALSE);
         for (HWND b : g_win.btn_installs) {
           if (b) EnableWindow(b, FALSE);
@@ -1765,8 +2175,14 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         const auto &r = payload->result;
         g_win.snap = load_hub_snapshot(
             g_win.opts.registry_path.c_str(), g_win.opts.bin_dir.c_str(), !g_win.opts.custom_bin_dir);
-        g_win.status_text = format_app_install_status(
+        populate_local_versions(&g_win.snap, &g_win.row_updates);
+        const std::string msg = format_app_install_status(
             payload->app_id, r.ok, r.tag, r.installed_bins, r.target_bins, r.install_dir, r.error);
+        auto &rst = g_win.row_updates[payload->app_id];
+        rst.latest_tag = r.tag;
+        rst.detail = msg;
+        rst.phase = r.ok ? RowUpdatePhase::UPDATED : RowUpdatePhase::FAILED;
+        g_win.status_text = msg;
         g_win.status_tone = action_result_tone(r.ok);
       }
       rebuild_release_buttons(hwnd);
@@ -1781,11 +2197,59 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       g_win.busy_target.clear();
       if (payload) {
         const auto &r = payload->result;
-        g_win.status_text = format_self_update_status(
+        const std::string msg = format_self_update_status(
             r.ok, r.updated, r.update_available, r.current_version, r.latest_tag, r.install_dir, r.error);
+        auto &self_st = g_win.row_updates["nhub"];
+        self_st.local_version = r.current_version[0] ? r.current_version : NHUB_VERSION_STR;
+        if (r.latest_tag[0]) self_st.latest_tag = r.latest_tag;
+        self_st.detail = msg;
+        if (!r.ok) {
+          self_st.phase = RowUpdatePhase::FAILED;
+        } else if (r.updated) {
+          self_st.phase = RowUpdatePhase::RESTART_REQUIRED;
+        } else if (r.update_available) {
+          self_st.phase = RowUpdatePhase::UPDATE_AVAILABLE;
+        } else {
+          self_st.phase = RowUpdatePhase::UP_TO_DATE;
+        }
+        g_win.status_text = msg;
         g_win.status_tone = action_result_tone(r.ok);
       }
       rebuild_release_buttons(hwnd);
+      layout_win_controls(hwnd);
+      InvalidateRect(hwnd, nullptr, TRUE);
+      return 0;
+    }
+    case WM_APP_ROW_CHECK_DONE: {
+      std::unique_ptr<WinRowCheckDonePayload> payload(reinterpret_cast<WinRowCheckDonePayload *>(lp));
+      if (payload) {
+        size_t inst_bins = payload->is_self ? 2U : 0U;
+        if (!payload->is_self) {
+          for (const auto &a : g_win.snap.apps) {
+            if (a.id == payload->result.app_id) {
+              inst_bins = a.installed_bins;
+              break;
+            }
+          }
+        }
+        apply_row_check_result(&g_win.row_updates, payload->result, inst_bins, payload->is_self);
+        if (payload->from_check_all) {
+          if (payload->is_last_in_batch) {
+            g_win.check_all_busy = false;
+            g_win.status_text = summarize_all_updates_toast(
+                payload->batch_total, payload->batch_updates, payload->batch_errors);
+            g_win.status_tone = payload->batch_errors > 0U
+                                    ? "err"
+                                    : (payload->batch_updates > 0U ? "warn" : "ok");
+          }
+        } else {
+          const RowUpdateBadgeCopy rcopy = format_row_update_status(
+              payload->result.app_id, payload->is_self, inst_bins, 0U,
+              g_win.row_updates[payload->result.app_id]);
+          g_win.status_text = std::string(payload->result.app_id) + ": " + rcopy.detail;
+          g_win.status_tone = rcopy.tone;
+        }
+      }
       layout_win_controls(hwnd);
       InvalidateRect(hwnd, nullptr, TRUE);
       return 0;
@@ -1849,7 +2313,9 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           ID_BTN_BASE,
           ID_BTN_LAUNCH_BASE,
           ID_BTN_DAEMON_BASE,
-          ID_BTN_INSTALL_BASE);
+          ID_BTN_INSTALL_BASE,
+          ID_BTN_CHECK_BASE,
+          ID_BTN_SELF_UPDATE);
       const nui_button_variant_t variant =
           is_primary_studio_button_role(role) ? NUI_BTN_PRIMARY : NUI_BTN_SECONDARY;
       nui::win32::draw_button(dis->hDC, dis->rcItem, wtxt, variant, g_win.theme,
@@ -1908,6 +2374,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
   g_win.opts = opts;
   g_win.search_query = opts.search_query;
   g_win.snap = load_hub_snapshot(g_win.opts.registry_path.c_str(), g_win.opts.bin_dir.c_str(), !g_win.opts.custom_bin_dir);
+  populate_local_versions(&g_win.snap, &g_win.row_updates);
   g_win.release = load_release_view(g_win.opts);
   g_win.alive = std::make_shared<std::atomic<bool>>(true);
   HICON hicon_big = static_cast<HICON>(LoadImageW(
@@ -1928,7 +2395,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
       L"NHubStudioWindow",
       L"nhub \x2014 N2FlowJS Hub v" NHUB_VERSION_STR,
       WS_OVERLAPPEDWINDOW,
-      CW_USEDEFAULT, CW_USEDEFAULT, 1040, 904,
+      CW_USEDEFAULT, CW_USEDEFAULT, 1100, 990,
       nullptr, nullptr, hInst, nullptr);
   if (!hwnd) return 1;
   if (hicon_big) {
@@ -1956,14 +2423,18 @@ struct GtkHubState {
   bool dark = false;
   bool live_probe_enabled = true;
   bool install_busy = false;
+  bool check_all_busy = false;
   bool busy_self_update = false;
   std::string busy_target;
+  std::map<std::string, AppRowUpdateState> row_updates;
   std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
   AppFilterMode app_filter = AppFilterMode::ALL;
   std::string search_query;
   HubCliOptions opts;
   GtkWidget *window = nullptr;
   GtkWidget *header_dot_slot = nullptr;
+  GtkWidget *check_all_btn = nullptr;
+  GtkWidget *self_card_slot = nullptr;
   GtkWidget *self_update_btn = nullptr;
   GtkWidget *theme_btn = nullptr;
   GtkWidget *search_entry = nullptr;
@@ -2138,7 +2609,206 @@ struct GtkSelfUpdateDonePayload {
   nhub_self_update_result_t result;
 };
 
+struct GtkRowCheckDonePayload {
+  GtkHubState *st = nullptr;
+  std::shared_ptr<std::atomic<bool>> alive;
+  nhub_release_check_result_t result;
+  bool is_self = false;
+  bool from_check_all = false;
+  bool is_last_in_batch = false;
+  size_t batch_total = 0U;
+  size_t batch_updates = 0U;
+  size_t batch_errors = 0U;
+};
+
 size_t populate_apps(GtkHubState *st);
+void populate_self_card(GtkHubState *st);
+
+gboolean on_gtk_row_check_done(gpointer data) {
+  std::unique_ptr<GtkRowCheckDonePayload> payload(static_cast<GtkRowCheckDonePayload *>(data));
+  if (!payload || !payload->alive || !payload->alive->load() || !payload->st) {
+    return G_SOURCE_REMOVE;
+  }
+  GtkHubState *st = payload->st;
+  size_t inst_bins = payload->is_self ? 2U : 0U;
+  if (!payload->is_self) {
+    for (const auto &a : st->snap.apps) {
+      if (a.id == payload->result.app_id) {
+        inst_bins = a.installed_bins;
+        break;
+      }
+    }
+  }
+  apply_row_check_result(&st->row_updates, payload->result, inst_bins, payload->is_self);
+  if (payload->is_self) {
+    populate_self_card(st);
+  } else {
+    populate_apps(st);
+  }
+  if (payload->from_check_all) {
+    if (payload->is_last_in_batch) {
+      st->check_all_busy = false;
+      if (st->check_all_btn) gtk_widget_set_sensitive(st->check_all_btn, TRUE);
+      set_gtk_status(
+          st,
+          summarize_all_updates_toast(payload->batch_total, payload->batch_updates, payload->batch_errors),
+          payload->batch_errors > 0U ? "err" : (payload->batch_updates > 0U ? "warn" : "ok"));
+    }
+  } else {
+    const RowUpdateBadgeCopy rcopy = format_row_update_status(
+        payload->result.app_id, payload->is_self, inst_bins, 0U,
+        st->row_updates[payload->result.app_id]);
+    set_gtk_status(st, std::string(payload->result.app_id) + ": " + rcopy.detail, rcopy.tone);
+  }
+  return G_SOURCE_REMOVE;
+}
+
+void on_check_self_update(GtkButton *, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st || st->install_busy) return;
+  auto &self_st = st->row_updates["nhub"];
+  if (self_st.phase == RowUpdatePhase::CHECKING) return;
+  self_st.local_version = NHUB_VERSION_STR;
+  self_st.phase = RowUpdatePhase::CHECKING;
+  self_st.detail.clear();
+  populate_self_card(st);
+  set_gtk_status(st, "Checking N2FlowJS/nhub for updates...", "neutral");
+
+  auto alive = st->alive;
+  std::thread([st, alive]() {
+    nhub_registry_app_t self_app;
+    nhub_self_app_entry(&self_app);
+    auto *payload = new GtkRowCheckDonePayload();
+    payload->st = st;
+    payload->alive = alive;
+    payload->is_self = true;
+    (void)nhub_check_app_release(&self_app, NHUB_VERSION_STR, nullptr, &payload->result);
+    if (alive && alive->load()) {
+      g_idle_add(on_gtk_row_check_done, payload);
+    } else {
+      delete payload;
+    }
+  }).detach();
+}
+
+void on_check_app_update(GtkButton *btn, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st || !btn) return;
+  const char *app_id_c = static_cast<const char *>(g_object_get_data(G_OBJECT(btn), "app-id"));
+  if (!app_id_c || app_id_c[0] == '\0') return;
+  const AppViewItem *found = nullptr;
+  for (const auto &a : st->snap.apps) {
+    if (a.id == app_id_c) {
+      found = &a;
+      break;
+    }
+  }
+  if (!found) return;
+  auto &rst = st->row_updates[found->id];
+  if (rst.phase == RowUpdatePhase::CHECKING || rst.phase == RowUpdatePhase::UPDATING) return;
+  nhub_registry_app_t reg_app;
+  if (!lookup_registry_app_for_install(st->opts.registry_path, *found, &reg_app)) {
+    rst.phase = RowUpdatePhase::FAILED;
+    rst.detail = "Cannot resolve registry entry for " + found->id + ".";
+    populate_apps(st);
+    return;
+  }
+  rst.local_version = found->installed_version;
+  rst.phase = RowUpdatePhase::CHECKING;
+  rst.detail.clear();
+  populate_apps(st);
+  set_gtk_status(st, "Checking GitHub Releases for " + found->id + "...", "neutral");
+
+  auto alive = st->alive;
+  std::string cur_ver = found->installed_version;
+  std::thread([st, alive, reg_app, cur_ver]() {
+    auto *payload = new GtkRowCheckDonePayload();
+    payload->st = st;
+    payload->alive = alive;
+    payload->is_self = false;
+    const char *cv = cur_ver.empty() ? nullptr : cur_ver.c_str();
+    (void)nhub_check_app_release(&reg_app, cv, nullptr, &payload->result);
+    if (alive && alive->load()) {
+      g_idle_add(on_gtk_row_check_done, payload);
+    } else {
+      delete payload;
+    }
+  }).detach();
+}
+
+void on_check_all_updates(GtkButton *, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st || st->check_all_busy) return;
+  st->check_all_busy = true;
+  if (st->check_all_btn) gtk_widget_set_sensitive(st->check_all_btn, FALSE);
+
+  struct CheckItem {
+    nhub_registry_app_t reg_app;
+    std::string cur_ver;
+    bool is_self = false;
+  };
+  std::vector<CheckItem> items;
+  {
+    auto &self_st = st->row_updates["nhub"];
+    self_st.local_version = NHUB_VERSION_STR;
+    if (self_st.phase != RowUpdatePhase::UPDATING) {
+      self_st.phase = RowUpdatePhase::CHECKING;
+      self_st.detail.clear();
+    }
+    CheckItem ci;
+    nhub_self_app_entry(&ci.reg_app);
+    ci.cur_ver = NHUB_VERSION_STR;
+    ci.is_self = true;
+    items.push_back(ci);
+  }
+  for (const auto &app : st->snap.apps) {
+    auto &rst = st->row_updates[app.id];
+    rst.local_version = app.installed_version;
+    if (rst.phase != RowUpdatePhase::UPDATING) {
+      rst.phase = RowUpdatePhase::CHECKING;
+      rst.detail.clear();
+    }
+    CheckItem ci;
+    if (lookup_registry_app_for_install(st->opts.registry_path, app, &ci.reg_app)) {
+      ci.cur_ver = app.installed_version;
+      ci.is_self = false;
+      items.push_back(ci);
+    }
+  }
+  populate_self_card(st);
+  populate_apps(st);
+  set_gtk_status(st, "Checking GitHub Releases for nhub and all apps...", "neutral");
+
+  auto alive = st->alive;
+  std::thread([st, alive, items]() {
+    size_t updates = 0U;
+    size_t errs = 0U;
+    for (size_t idx = 0U; idx < items.size(); ++idx) {
+      auto *payload = new GtkRowCheckDonePayload();
+      payload->st = st;
+      payload->alive = alive;
+      payload->is_self = items[idx].is_self;
+      payload->from_check_all = true;
+      payload->is_last_in_batch = (idx + 1U == items.size());
+      payload->batch_total = items.size();
+      const char *cv = items[idx].cur_ver.empty() ? nullptr : items[idx].cur_ver.c_str();
+      (void)nhub_check_app_release(&items[idx].reg_app, cv, nullptr, &payload->result);
+      if (!payload->result.ok) {
+        errs++;
+      } else if (payload->result.update_available) {
+        updates++;
+      }
+      payload->batch_updates = updates;
+      payload->batch_errors = errs;
+      if (alive && alive->load()) {
+        g_idle_add(on_gtk_row_check_done, payload);
+      } else {
+        delete payload;
+        return;
+      }
+    }
+  }).detach();
+}
 
 gboolean on_gtk_self_update_done(gpointer data) {
   std::unique_ptr<GtkSelfUpdateDonePayload> payload(static_cast<GtkSelfUpdateDonePayload *>(data));
@@ -2149,14 +2819,25 @@ gboolean on_gtk_self_update_done(gpointer data) {
   st->install_busy = false;
   st->busy_self_update = false;
   st->busy_target.clear();
-  if (st->self_update_btn) gtk_widget_set_sensitive(st->self_update_btn, TRUE);
-  populate_apps(st);
   const auto &r = payload->result;
-  set_gtk_status(
-      st,
-      format_self_update_status(
-          r.ok, r.updated, r.update_available, r.current_version, r.latest_tag, r.install_dir, r.error),
-      action_result_tone(r.ok));
+  const std::string msg = format_self_update_status(
+      r.ok, r.updated, r.update_available, r.current_version, r.latest_tag, r.install_dir, r.error);
+  auto &self_st = st->row_updates["nhub"];
+  self_st.local_version = r.current_version[0] ? r.current_version : NHUB_VERSION_STR;
+  if (r.latest_tag[0]) self_st.latest_tag = r.latest_tag;
+  self_st.detail = msg;
+  if (!r.ok) {
+    self_st.phase = RowUpdatePhase::FAILED;
+  } else if (r.updated) {
+    self_st.phase = RowUpdatePhase::RESTART_REQUIRED;
+  } else if (r.update_available) {
+    self_st.phase = RowUpdatePhase::UPDATE_AVAILABLE;
+  } else {
+    self_st.phase = RowUpdatePhase::UP_TO_DATE;
+  }
+  populate_self_card(st);
+  populate_apps(st);
+  set_gtk_status(st, msg, action_result_tone(r.ok));
   return G_SOURCE_REMOVE;
 }
 
@@ -2166,9 +2847,13 @@ void on_self_update_hub(GtkButton *, gpointer data) {
   st->install_busy = true;
   st->busy_self_update = true;
   st->busy_target = "nhub";
-  if (st->self_update_btn) gtk_widget_set_sensitive(st->self_update_btn, FALSE);
+  auto &self_st = st->row_updates["nhub"];
+  self_st.local_version = NHUB_VERSION_STR;
+  self_st.phase = RowUpdatePhase::UPDATING;
+  self_st.detail.clear();
   const InstallBusyCopy bc = format_install_busy_copy("nhub", true);
   set_gtk_status(st, bc.status_banner, "neutral");
+  populate_self_card(st);
   populate_apps(st);
 
   auto alive = st->alive;
@@ -2197,16 +2882,19 @@ gboolean on_gtk_install_done(gpointer data) {
   st->install_busy = false;
   st->busy_self_update = false;
   st->busy_target.clear();
-  if (st->self_update_btn) gtk_widget_set_sensitive(st->self_update_btn, TRUE);
   st->snap = load_hub_snapshot(
       st->opts.registry_path.c_str(), st->opts.bin_dir.c_str(), !st->opts.custom_bin_dir);
-  populate_apps(st);
+  populate_local_versions(&st->snap, &st->row_updates);
   const auto &r = payload->result;
-  set_gtk_status(
-      st,
-      format_app_install_status(
-          payload->app_id, r.ok, r.tag, r.installed_bins, r.target_bins, r.install_dir, r.error),
-      action_result_tone(r.ok));
+  const std::string msg = format_app_install_status(
+      payload->app_id, r.ok, r.tag, r.installed_bins, r.target_bins, r.install_dir, r.error);
+  auto &rst = st->row_updates[payload->app_id];
+  rst.latest_tag = r.tag;
+  rst.detail = msg;
+  rst.phase = r.ok ? RowUpdatePhase::UPDATED : RowUpdatePhase::FAILED;
+  populate_self_card(st);
+  populate_apps(st);
+  set_gtk_status(st, msg, action_result_tone(r.ok));
   return G_SOURCE_REMOVE;
 }
 
@@ -2234,9 +2922,12 @@ void on_install_app(GtkButton *btn, gpointer data) {
   st->install_busy = true;
   st->busy_self_update = false;
   st->busy_target = found->id;
-  if (st->self_update_btn) gtk_widget_set_sensitive(st->self_update_btn, FALSE);
+  auto &rst = st->row_updates[found->id];
+  rst.phase = RowUpdatePhase::UPDATING;
+  rst.detail.clear();
   const InstallBusyCopy bc = format_install_busy_copy(found->id, false);
   set_gtk_status(st, bc.status_banner, "neutral");
+  populate_self_card(st);
   populate_apps(st);
 
   auto alive = st->alive;
@@ -2388,6 +3079,70 @@ void on_search_changed(GtkEditable *editable, gpointer data) {
   }
 }
 
+void populate_self_card(GtkHubState *st) {
+  if (!st || !st->self_card_slot) return;
+  clear_gtk_container(st->self_card_slot);
+  st->self_update_btn = nullptr;
+
+  AppRowUpdateState self_st;
+  auto sit = st->row_updates.find("nhub");
+  if (sit != st->row_updates.end()) {
+    self_st = sit->second;
+  } else {
+    self_st.local_version = NHUB_VERSION_STR;
+  }
+  const RowUpdateBadgeCopy scopy = format_row_update_status("nhub", true, 2U, 2U, self_st);
+  std::string heading = "nhub — N2FlowJS Hub (This App)  v" NHUB_VERSION_STR;
+#ifdef NHUB_HAS_NUI
+  GtkWidget *card = nui::gtk3::make_card(heading.c_str());
+#else
+  GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+  GtkWidget *h = gtk_label_new(heading.c_str());
+  gtk_widget_set_halign(h, GTK_ALIGN_START);
+  gtk_box_pack_start(GTK_BOX(card), h, FALSE, FALSE, 0);
+#endif
+  GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+#ifdef NHUB_HAS_NUI
+  GtkWidget *summary = nui::gtk3::make_list_item(
+      "nhub  (N2FlowJS/nhub)",
+      scopy.detail.c_str(),
+      scopy.badge.c_str(),
+      nui_tone_from_name(scopy.tone),
+      self_st.phase == RowUpdatePhase::UPDATE_AVAILABLE ||
+          self_st.phase == RowUpdatePhase::RESTART_REQUIRED);
+  gtk_box_pack_start(GTK_BOX(row), summary, TRUE, TRUE, 0);
+  GtkWidget *rbtn = nui::gtk3::make_button("Releases", NUI_BTN_SECONDARY);
+  st->self_update_btn = nui::gtk3::make_button("Update", NUI_BTN_PRIMARY);
+  GtkWidget *cbtn = nui::gtk3::make_button("Check", NUI_BTN_SECONDARY);
+#else
+  GtkWidget *desc = gtk_label_new(scopy.detail.c_str());
+  gtk_widget_set_halign(desc, GTK_ALIGN_START);
+  gtk_box_pack_start(GTK_BOX(row), desc, TRUE, TRUE, 0);
+  GtkWidget *rbtn = gtk_button_new_with_label("Releases");
+  st->self_update_btn = gtk_button_new_with_label("Update");
+  GtkWidget *cbtn = gtk_button_new_with_label("Check");
+#endif
+  g_signal_connect_data(rbtn, "clicked", G_CALLBACK(on_open_releases),
+                        g_strdup("https://github.com/N2FlowJS/nhub/releases"), free_g_string,
+                        static_cast<GConnectFlags>(0));
+  gtk_widget_set_sensitive(st->self_update_btn, st->install_busy ? FALSE : TRUE);
+  g_signal_connect(st->self_update_btn, "clicked", G_CALLBACK(on_self_update_hub), st);
+  gtk_widget_set_sensitive(
+      cbtn, (self_st.phase == RowUpdatePhase::CHECKING || st->install_busy) ? FALSE : TRUE);
+  g_signal_connect(cbtn, "clicked", G_CALLBACK(on_check_self_update), st);
+  gtk_box_pack_end(GTK_BOX(row), rbtn, FALSE, FALSE, 0);
+  gtk_box_pack_end(GTK_BOX(row), st->self_update_btn, FALSE, FALSE, 0);
+  gtk_box_pack_end(GTK_BOX(row), cbtn, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(card), row, FALSE, FALSE, 0);
+#ifdef NHUB_HAS_NUI
+  if (self_st.phase == RowUpdatePhase::CHECKING || self_st.phase == RowUpdatePhase::UPDATING) {
+    gtk_box_pack_start(GTK_BOX(card), nui::gtk3::make_skeleton_line(12, -1), FALSE, FALSE, 0);
+  }
+#endif
+  gtk_box_pack_start(GTK_BOX(st->self_card_slot), card, TRUE, TRUE, 0);
+  gtk_widget_show_all(st->self_card_slot);
+}
+
 size_t populate_apps(GtkHubState *st) {
   GList *children = gtk_container_get_children(GTK_CONTAINER(st->apps_box));
   for (GList *it = children; it != nullptr; it = it->next) {
@@ -2479,6 +3234,24 @@ size_t populate_apps(GtkHubState *st) {
     g_signal_connect(ibtn, "clicked", G_CALLBACK(on_install_app), st);
     gtk_box_pack_end(GTK_BOX(row), ibtn, FALSE, FALSE, 0);
 
+    AppRowUpdateState rst;
+    auto rit = st->row_updates.find(app.id);
+    if (rit != st->row_updates.end()) {
+      rst = rit->second;
+    } else {
+      rst.local_version = app.installed_version;
+    }
+#ifdef NHUB_HAS_NUI
+    GtkWidget *cbtn = nui::gtk3::make_button("Check", NUI_BTN_SECONDARY);
+#else
+    GtkWidget *cbtn = gtk_button_new_with_label("Check");
+#endif
+    g_object_set_data_full(G_OBJECT(cbtn), "app-id", g_strdup(app.id.c_str()), g_free);
+    gtk_widget_set_sensitive(
+        cbtn, (rst.phase == RowUpdatePhase::CHECKING || rst.phase == RowUpdatePhase::UPDATING) ? FALSE : TRUE);
+    g_signal_connect(cbtn, "clicked", G_CALLBACK(on_check_app_update), st);
+    gtk_box_pack_end(GTK_BOX(row), cbtn, FALSE, FALSE, 0);
+
     if (!app.studio_path.empty()) {
 #ifdef NHUB_HAS_NUI
       GtkWidget *lbtn = nui::gtk3::make_button("Launch", NUI_BTN_PRIMARY);
@@ -2503,19 +3276,34 @@ size_t populate_apps(GtkHubState *st) {
     }
 
     gtk_box_pack_start(GTK_BOX(card), row, FALSE, FALSE, 0);
+    /* Per-row independent update status line */
+    const RowUpdateBadgeCopy rcopy = format_row_update_status(
+        app.id, false, app.installed_bins, app.target_bins, rst);
+    GtkWidget *upd_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+#ifdef NHUB_HAS_NUI
+    gtk_box_pack_start(
+        GTK_BOX(upd_row),
+        nui::gtk3::make_badge_tone(rcopy.badge.c_str(), nui_tone_from_name(rcopy.tone)),
+        FALSE, FALSE, 0);
+    if (rst.phase == RowUpdatePhase::CHECKING || rst.phase == RowUpdatePhase::UPDATING) {
+      gtk_box_pack_start(GTK_BOX(upd_row), nui::gtk3::make_skeleton_line(12, -1), TRUE, TRUE, 0);
+    } else {
+      GtkWidget *udesc = gtk_label_new(rcopy.detail.c_str());
+      gtk_widget_set_halign(udesc, GTK_ALIGN_START);
+      gtk_label_set_line_wrap(GTK_LABEL(udesc), TRUE);
+      gtk_style_context_add_class(gtk_widget_get_style_context(udesc), "nui-muted");
+      gtk_box_pack_start(GTK_BOX(upd_row), udesc, TRUE, TRUE, 0);
+    }
+#else
+    std::string uplain = "[" + rcopy.badge + "] " + rcopy.detail;
+    GtkWidget *udesc = gtk_label_new(uplain.c_str());
+    gtk_widget_set_halign(udesc, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(upd_row), udesc, TRUE, TRUE, 0);
+#endif
+    gtk_box_pack_start(GTK_BOX(card), upd_row, FALSE, FALSE, 0);
 #ifdef NHUB_HAS_NUI
     if (is_app_install_busy(st->install_busy, st->busy_self_update, st->busy_target, app.id)) {
-      const InstallBusyCopy bc = format_install_busy_copy(app.id, false);
-      GtkWidget *busy_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-      gtk_box_pack_start(
-          GTK_BOX(busy_row),
-          nui::gtk3::make_badge_tone(bc.badge_label.c_str(), NUI_TONE_WARN),
-          FALSE, FALSE, 0);
-      gtk_box_pack_start(
-          GTK_BOX(busy_row),
-          nui::gtk3::make_skeleton_line(14, -1),
-          TRUE, TRUE, 0);
-      gtk_box_pack_start(GTK_BOX(card), busy_row, FALSE, FALSE, 0);
+      gtk_box_pack_start(GTK_BOX(card), nui::gtk3::make_skeleton_line(14, -1), FALSE, FALSE, 0);
     } else {
       std::string app_prog_lbl = "Installed (" + std::to_string(app.installed_bins) + "/" +
                                  std::to_string(app.target_bins) + ")";
@@ -2529,17 +3317,6 @@ size_t populate_apps(GtkHubState *st) {
 #endif
     gtk_box_pack_start(GTK_BOX(st->apps_box), card, FALSE, FALSE, 0);
   }
-#ifdef NHUB_HAS_NUI
-  if (st->install_busy && st->busy_self_update && st->apps_box) {
-    const InstallBusyCopy bc = format_install_busy_copy("nhub", true);
-    GtkWidget *sk_card = nui::gtk3::make_card("Hub Self-Update in Progress");
-    GtkWidget *sk_badge = nui::gtk3::make_badge_tone(bc.badge_label.c_str(), NUI_TONE_WARN);
-    gtk_widget_set_halign(sk_badge, GTK_ALIGN_START);
-    gtk_box_pack_start(GTK_BOX(sk_card), sk_badge, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(sk_card), nui::gtk3::make_skeleton_card(2U, 12), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(st->apps_box), sk_card, FALSE, FALSE, 0);
-  }
-#endif
   if (!st->snap.apps.empty() && visible_apps == 0U) {
     const EmptyStateCopy fc = filtered_apps_empty_state_copy(st->app_filter, st->search_query);
 #ifdef NHUB_HAS_NUI
@@ -2911,8 +3688,10 @@ void on_load_registry_file(GtkButton *, gpointer data) {
 void on_reload_registry(GtkButton *, gpointer data) {
   auto *st = static_cast<GtkHubState *>(data);
   st->snap = load_hub_snapshot(st->opts.registry_path.c_str(), st->opts.bin_dir.c_str(), !st->opts.custom_bin_dir);
+  populate_local_versions(&st->snap, &st->row_updates);
   st->release = load_release_view(st->opts);
   update_gtk_release_card(st);
+  populate_self_card(st);
   populate_apps(st);
   set_gtk_status(st, "Reloaded registry and probed localhost service ports.");
 }
@@ -2992,11 +3771,12 @@ int main(int argc, char **argv) {
   st.opts = opts;
   st.search_query = opts.search_query;
   st.snap = load_hub_snapshot(st.opts.registry_path.c_str(), st.opts.bin_dir.c_str(), !st.opts.custom_bin_dir);
+  populate_local_versions(&st.snap, &st.row_updates);
   st.release = load_release_view(st.opts);
 
   st.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   gtk_window_set_title(GTK_WINDOW(st.window), "nhub — N2FlowJS Hub v" NHUB_VERSION_STR);
-  gtk_window_set_default_size(GTK_WINDOW(st.window), 960, 540);
+  gtk_window_set_default_size(GTK_WINDOW(st.window), 1040, 680);
   set_gtk_window_icon(st.window);
   g_signal_connect(st.window, "destroy", G_CALLBACK(on_gtk_window_destroy), &st);
 
@@ -3017,7 +3797,7 @@ int main(int argc, char **argv) {
   GtkWidget *verify_btn = nui::gtk3::make_button("Verify File", NUI_BTN_SECONDARY);
   GtkWidget *registry_btn = nui::gtk3::make_button("Registry", NUI_BTN_SECONDARY);
   GtkWidget *reload_btn = nui::gtk3::make_button("Reload", NUI_BTN_SECONDARY);
-  st.self_update_btn = nui::gtk3::make_button("Update Hub", NUI_BTN_SECONDARY);
+  st.check_all_btn = nui::gtk3::make_button("Check Updates", NUI_BTN_PRIMARY);
   st.theme_btn = nui::gtk3::make_button("Dark", NUI_BTN_SECONDARY);
 #else
   GtkWidget *rel_btn = gtk_button_new_with_label("Release JSON");
@@ -3025,7 +3805,7 @@ int main(int argc, char **argv) {
   GtkWidget *verify_btn = gtk_button_new_with_label("Verify File");
   GtkWidget *registry_btn = gtk_button_new_with_label("Registry");
   GtkWidget *reload_btn = gtk_button_new_with_label("Reload");
-  st.self_update_btn = gtk_button_new_with_label("Update Hub");
+  st.check_all_btn = gtk_button_new_with_label("Check Updates");
   st.theme_btn = gtk_button_new_with_label("Dark");
 #endif
   g_signal_connect(rel_btn, "clicked", G_CALLBACK(on_load_release_json), &st);
@@ -3038,8 +3818,8 @@ int main(int argc, char **argv) {
   gtk_box_pack_start(GTK_BOX(right_box), registry_btn, FALSE, FALSE, 0);
   g_signal_connect(reload_btn, "clicked", G_CALLBACK(on_reload_registry), &st);
   gtk_box_pack_start(GTK_BOX(right_box), reload_btn, FALSE, FALSE, 0);
-  g_signal_connect(st.self_update_btn, "clicked", G_CALLBACK(on_self_update_hub), &st);
-  gtk_box_pack_start(GTK_BOX(right_box), st.self_update_btn, FALSE, FALSE, 0);
+  g_signal_connect(st.check_all_btn, "clicked", G_CALLBACK(on_check_all_updates), &st);
+  gtk_box_pack_start(GTK_BOX(right_box), st.check_all_btn, FALSE, FALSE, 0);
   g_signal_connect(st.theme_btn, "clicked", G_CALLBACK(on_toggle_theme), &st);
   gtk_box_pack_start(GTK_BOX(right_box), st.theme_btn, FALSE, FALSE, 0);
 
@@ -3154,9 +3934,18 @@ int main(int argc, char **argv) {
     gtk_box_pack_start(GTK_BOX(body), chip_row, FALSE, FALSE, 0);
   }
 
+  GtkWidget *list_scroll = gtk_scrolled_window_new(nullptr, nullptr);
+  gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(list_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  gtk_widget_set_size_request(list_scroll, -1, 280);
+  GtkWidget *list_inner = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+  st.self_card_slot = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_box_pack_start(GTK_BOX(list_inner), st.self_card_slot, FALSE, FALSE, 0);
   st.apps_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-  gtk_box_pack_start(GTK_BOX(body), st.apps_box, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(list_inner), st.apps_box, FALSE, FALSE, 0);
+  gtk_container_add(GTK_CONTAINER(list_scroll), list_inner);
+  gtk_box_pack_start(GTK_BOX(body), list_scroll, TRUE, TRUE, 0);
 
+  populate_self_card(&st);
   populate_apps(&st);
   {
     const HubSectionCopy sec = hub_section_copy();

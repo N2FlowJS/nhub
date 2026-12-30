@@ -568,6 +568,57 @@ int main() {
     CHECK(!is_app_install_busy(true, false, "nbase", "nflow"));
     CHECK(!is_app_install_busy(true, true, "nhub", "nbase"));
     CHECK(!is_app_install_busy(false, false, "nbase", "nbase"));
+
+    /* Local version parsing & per-row update status formatting */
+    CHECK(extract_semver_from_version_output("nbase-cli 1.35.54\n") == "1.35.54");
+    CHECK(extract_semver_from_version_output("nflowd v2.4.35 (release)\n") == "2.4.35");
+    CHECK(extract_semver_from_version_output("nhub-studio v0.1.2-rc.1") == "0.1.2-rc.1");
+    CHECK(extract_semver_from_version_output("no version here").empty());
+
+    AppRowUpdateState rst;
+    rst.local_version = "0.1.2";
+    const auto self_idle = format_row_update_status("nhub", true, 2U, 2U, rst);
+    CHECK(self_idle.badge == "v0.1.2");
+    CHECK(std::strcmp(self_idle.tone, "neutral") == 0);
+    CHECK(self_idle.detail.find("N2FlowJS/nhub") != std::string::npos);
+
+    rst.phase = RowUpdatePhase::CHECKING;
+    const auto self_chk = format_row_update_status("nhub", true, 2U, 2U, rst);
+    CHECK(self_chk.badge == "Checking...");
+    CHECK(std::strcmp(self_chk.tone, "warn") == 0);
+
+    rst.phase = RowUpdatePhase::UPDATE_AVAILABLE;
+    rst.latest_tag = "v0.1.3";
+    const auto self_upd = format_row_update_status("nhub", true, 2U, 2U, rst);
+    CHECK(self_upd.badge == "Update v0.1.3");
+    CHECK(self_upd.detail == "Update available: v0.1.2 -> v0.1.3");
+    CHECK(std::strcmp(self_upd.tone, "warn") == 0);
+
+    rst.phase = RowUpdatePhase::RESTART_REQUIRED;
+    rst.detail.clear();
+    const auto self_done = format_row_update_status("nhub", true, 2U, 2U, rst);
+    CHECK(self_done.badge == "Restart Hub");
+    CHECK(std::strcmp(self_done.tone, "ok") == 0);
+
+    AppRowUpdateState app_st;
+    app_st.phase = RowUpdatePhase::UP_TO_DATE;
+    app_st.local_version = "1.35.54";
+    app_st.latest_tag = "v1.35.54";
+    const auto app_ok = format_row_update_status("nbase", false, 5U, 5U, app_st);
+    CHECK(app_ok.badge == "Up to date");
+    CHECK(app_ok.detail == "Up to date: v1.35.54 (latest v1.35.54)");
+    CHECK(std::strcmp(app_ok.tone, "ok") == 0);
+
+    app_st.phase = RowUpdatePhase::FAILED;
+    app_st.detail = "timeout";
+    const auto app_err = format_row_update_status("nflow", false, 0U, 4U, app_st);
+    CHECK(app_err.badge == "Error");
+    CHECK(app_err.detail == "timeout");
+    CHECK(std::strcmp(app_err.tone, "err") == 0);
+
+    CHECK(summarize_all_updates_toast(3U, 0U, 0U) == "Checked 3 items: all up to date.");
+    CHECK(summarize_all_updates_toast(3U, 1U, 0U) == "Checked 3 items: 1 update available.");
+    CHECK(summarize_all_updates_toast(3U, 2U, 1U) == "Checked 3 items: 2 updates available, 1 check failed.");
   }
 
   std::remove(valid_reg.c_str());

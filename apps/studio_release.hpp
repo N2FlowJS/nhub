@@ -820,7 +820,9 @@ enum class StudioButtonRole {
   RELEASE_NEXT_ASSET = 7,
   RELEASE_COPY_SHA256 = 8,
   EMPTY_ACTION = 9,
-  APP_INSTALL = 10
+  APP_INSTALL = 10,
+  APP_CHECK = 11,
+  SELF_UPDATE = 12
 };
 
 inline bool is_primary_studio_button_role(StudioButtonRole role) {
@@ -828,6 +830,7 @@ inline bool is_primary_studio_button_role(StudioButtonRole role) {
          role == StudioButtonRole::APP_LAUNCH ||
          role == StudioButtonRole::APP_START_DAEMON ||
          role == StudioButtonRole::APP_INSTALL ||
+         role == StudioButtonRole::SELF_UPDATE ||
          role == StudioButtonRole::RELEASE_OPEN ||
          role == StudioButtonRole::RELEASE_DOWNLOAD;
 }
@@ -842,17 +845,23 @@ inline StudioButtonRole classify_win32_button_role(
     int app_base,
     int launch_base,
     int daemon_base,
-    int install_base = -1) {
+    int install_base = -1,
+    int check_base = -1,
+    int self_update_id = -1) {
   if (id == open_release_id) return StudioButtonRole::RELEASE_OPEN;
   if (id == open_download_id) return StudioButtonRole::RELEASE_DOWNLOAD;
   if (id == open_checksums_id) return StudioButtonRole::RELEASE_CHECKSUMS;
   if (id == next_asset_id) return StudioButtonRole::RELEASE_NEXT_ASSET;
   if (id == copy_sha256_id) return StudioButtonRole::RELEASE_COPY_SHA256;
+  if (self_update_id >= 0 && id == self_update_id) return StudioButtonRole::SELF_UPDATE;
   if (id >= app_base && id < app_base + 100) return StudioButtonRole::APP_RELEASES;
   if (id >= launch_base && id < launch_base + 100) return StudioButtonRole::APP_LAUNCH;
   if (id >= daemon_base && id < daemon_base + 100) return StudioButtonRole::APP_START_DAEMON;
   if (install_base >= 0 && id >= install_base && id < install_base + 100) {
     return StudioButtonRole::APP_INSTALL;
+  }
+  if (check_base >= 0 && id >= check_base && id < check_base + 100) {
+    return StudioButtonRole::APP_CHECK;
   }
   return StudioButtonRole::HEADER_TOOL;
 }
@@ -889,6 +898,169 @@ inline bool is_app_install_busy(
     const std::string &busy_target,
     const std::string &app_id) {
   return install_busy && !is_self_update && !app_id.empty() && busy_target == app_id;
+}
+
+inline std::string extract_semver_from_version_output(const std::string &output) {
+  size_t i = 0U;
+  while (i < output.size()) {
+    while (i < output.size() &&
+           (output[i] == ' ' || output[i] == '\t' || output[i] == '\r' || output[i] == '\n' ||
+            output[i] == '(' || output[i] == ')' || output[i] == ',' || output[i] == ';')) {
+      i++;
+    }
+    size_t start = i;
+    while (i < output.size() &&
+           output[i] != ' ' && output[i] != '\t' && output[i] != '\r' && output[i] != '\n' &&
+           output[i] != '(' && output[i] != ')' && output[i] != ',' && output[i] != ';') {
+      i++;
+    }
+    if (i <= start) continue;
+    std::string tok = output.substr(start, i - start);
+    if (!tok.empty() && (tok[0] == 'v' || tok[0] == 'V')) {
+      tok.erase(0, 1);
+    }
+    if (tok.find('.') != std::string::npos && nhub_semver_is_valid(tok.c_str())) {
+      return tok;
+    }
+  }
+  return "";
+}
+
+enum class RowUpdatePhase {
+  IDLE = 0,
+  CHECKING = 1,
+  UP_TO_DATE = 2,
+  UPDATE_AVAILABLE = 3,
+  NOT_INSTALLED = 4,
+  UPDATING = 5,
+  UPDATED = 6,
+  RESTART_REQUIRED = 7,
+  FAILED = 8
+};
+
+struct AppRowUpdateState {
+  RowUpdatePhase phase = RowUpdatePhase::IDLE;
+  std::string local_version;
+  std::string latest_tag;
+  std::string detail;
+};
+
+struct RowUpdateBadgeCopy {
+  std::string badge;
+  std::string detail;
+  const char *tone = "neutral";
+};
+
+inline RowUpdateBadgeCopy format_row_update_status(
+    const std::string &app_id,
+    bool is_self,
+    size_t installed_bins,
+    size_t target_bins,
+    const AppRowUpdateState &st) {
+  (void)target_bins;
+  RowUpdateBadgeCopy out;
+  const std::string name = app_id.empty() ? (is_self ? std::string("nhub") : std::string("app")) : app_id;
+  switch (st.phase) {
+    case RowUpdatePhase::CHECKING:
+      out.badge = "Checking...";
+      out.detail = "Checking GitHub Releases for " + name + "...";
+      out.tone = "warn";
+      return out;
+    case RowUpdatePhase::UPDATING:
+      out.badge = is_self ? "Updating..." : "Installing...";
+      out.detail = is_self
+                       ? "Downloading & verifying N2FlowJS/nhub (SHA-256)..."
+                       : ("Downloading & verifying " + name + " (SHA-256)...");
+      out.tone = "warn";
+      return out;
+    case RowUpdatePhase::RESTART_REQUIRED:
+      out.badge = "Restart Hub";
+      out.detail = !st.detail.empty()
+                       ? st.detail
+                       : ("Updated " + name + " to " + st.latest_tag + " — restart nhub-studio.");
+      out.tone = "ok";
+      return out;
+    case RowUpdatePhase::UPDATED:
+      out.badge = "Updated";
+      out.detail = !st.detail.empty()
+                       ? st.detail
+                       : ("Installed " + name +
+                          (!st.latest_tag.empty() ? (" " + st.latest_tag) : std::string("")) +
+                          " (SHA-256 verified).");
+      out.tone = "ok";
+      return out;
+    case RowUpdatePhase::UP_TO_DATE:
+      out.badge = "Up to date";
+      out.detail = "Up to date: " +
+                   (!st.local_version.empty() ? ("v" + st.local_version) : std::string("installed")) +
+                   (!st.latest_tag.empty() ? (" (latest " + st.latest_tag + ")") : std::string(""));
+      out.tone = "ok";
+      return out;
+    case RowUpdatePhase::UPDATE_AVAILABLE:
+      out.badge = !st.latest_tag.empty() ? ("Update " + st.latest_tag) : "Update Ready";
+      if (!is_self && installed_bins == 0U) {
+        out.detail = "Not installed — latest release: " +
+                     (!st.latest_tag.empty() ? st.latest_tag : std::string("available"));
+      } else if (!st.local_version.empty() && !st.latest_tag.empty()) {
+        out.detail = "Update available: v" + st.local_version + " -> " + st.latest_tag;
+      } else if (!st.latest_tag.empty()) {
+        out.detail = "Latest release: " + st.latest_tag + " — click Update";
+      } else {
+        out.detail = "Update available — click Update";
+      }
+      out.tone = "warn";
+      return out;
+    case RowUpdatePhase::NOT_INSTALLED:
+      out.badge = "Not installed";
+      out.detail = !st.latest_tag.empty()
+                       ? ("Not installed — latest release: " + st.latest_tag)
+                       : "Not installed locally — click Check or Install";
+      out.tone = "neutral";
+      return out;
+    case RowUpdatePhase::FAILED:
+      out.badge = "Error";
+      out.detail = !st.detail.empty() ? st.detail : ("Update check failed for " + name + ".");
+      out.tone = "err";
+      return out;
+    case RowUpdatePhase::IDLE:
+    default:
+      if (is_self) {
+        out.badge = !st.local_version.empty() ? ("v" + st.local_version) : "Hub";
+        out.detail = "Current " + out.badge + " (N2FlowJS/nhub) — click Check to verify updates";
+        out.tone = "neutral";
+        return out;
+      }
+      if (installed_bins == 0U) {
+        out.badge = "Not installed";
+        out.detail = "Not installed locally — click Check or Install";
+        out.tone = "neutral";
+        return out;
+      }
+      out.badge = !st.local_version.empty() ? ("v" + st.local_version) : "Installed";
+      out.detail = (!st.local_version.empty() ? ("Installed v" + st.local_version) : "Installed locally") +
+                   " — click Check to verify updates";
+      out.tone = "neutral";
+      return out;
+  }
+}
+
+inline std::string summarize_all_updates_toast(size_t checked, size_t updates_found, size_t errors) {
+  std::string msg = "Checked " + std::to_string(static_cast<unsigned long long>(checked)) +
+                    (checked == 1U ? " item: " : " items: ");
+  if (updates_found == 0U && errors == 0U) {
+    return msg + "all up to date.";
+  }
+  if (updates_found > 0U) {
+    msg += std::to_string(static_cast<unsigned long long>(updates_found)) +
+           (updates_found == 1U ? " update available" : " updates available");
+  }
+  if (errors > 0U) {
+    if (updates_found > 0U) msg += ", ";
+    msg += std::to_string(static_cast<unsigned long long>(errors)) +
+           (errors == 1U ? " check failed" : " checks failed");
+  }
+  msg += ".";
+  return msg;
 }
 
 inline std::string format_app_install_status(

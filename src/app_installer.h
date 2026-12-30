@@ -4,6 +4,7 @@
 #include "nhub.h"
 #include "app_probe.h"
 #include "release_internal.h"
+#include "semver_internal.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -81,6 +82,17 @@ typedef struct nhub_self_update_result {
   size_t target_bins;
   char error[256];
 } nhub_self_update_result_t;
+
+typedef struct nhub_release_check_result {
+  bool ok;
+  bool update_available;
+  char app_id[65];
+  char repo[129];
+  char current_version[65];
+  char latest_tag[65];
+  char html_url[513];
+  char error[256];
+} nhub_release_check_result_t;
 
 static inline bool nhub_inst_ends_with_ci(const char *s, const char *suffix) {
   if (!s || !suffix) return false;
@@ -858,6 +870,80 @@ static inline bool nhub_self_update(
   out->ok = true;
   out->updated = true;
   out->restart_required = true;
+  return true;
+}
+
+static inline bool nhub_check_app_release(
+    const nhub_registry_app_t *app,
+    const char *current_version,
+    const char *local_release_json,
+    nhub_release_check_result_t *out) {
+  if (!out) return false;
+  memset(out, 0, sizeof(*out));
+  if (!app || !nhub_inst_valid_app_id(app->id) || !nhub_valid_repo(app->repo)) {
+    snprintf(out->error, sizeof(out->error), "invalid app registry entry");
+    return false;
+  }
+  snprintf(out->app_id, sizeof(out->app_id), "%s", app->id);
+  snprintf(out->repo, sizeof(out->repo), "%s", app->repo);
+  if (current_version && current_version[0] != '\0') {
+    snprintf(out->current_version, sizeof(out->current_version), "%s", current_version);
+  }
+
+  char rel_path[1100];
+  bool rel_downloaded = false;
+  if (local_release_json && local_release_json[0] != '\0') {
+    snprintf(rel_path, sizeof(rel_path), "%s", local_release_json);
+  } else {
+    char dl_dir[1024];
+    if (!nhub_install_download_dir(app->id, dl_dir, sizeof(dl_dir)) || !nhub_inst_mkdir_p(dl_dir)) {
+      snprintf(out->error, sizeof(out->error), "cannot create download directory");
+      return false;
+    }
+    char api_url[512];
+    if (!nhub_build_api_release_url(app->repo, NULL, api_url, sizeof(api_url))) {
+      snprintf(out->error, sizeof(out->error), "cannot build GitHub Releases API URL");
+      return false;
+    }
+    char fname[96];
+    snprintf(fname, sizeof(fname), "check-%s.json", app->id);
+    if (!nhub_probe_join_path(dl_dir, fname, rel_path, sizeof(rel_path))) {
+      snprintf(out->error, sizeof(out->error), "download path too long");
+      return false;
+    }
+    if (!nhub_inst_download_url(api_url, rel_path, true)) {
+      snprintf(out->error, sizeof(out->error), "failed to fetch %s latest release (check network/curl)", app->repo);
+      return false;
+    }
+    rel_downloaded = true;
+  }
+
+  char *rel_json = nhub_inst_read_text_file(rel_path, 1024U * 1024U);
+  if (rel_downloaded) (void)remove(rel_path);
+  if (!rel_json) {
+    snprintf(out->error, sizeof(out->error), "failed to read release metadata JSON");
+    return false;
+  }
+
+  nhub_release_assets_info_t rinfo;
+  memset(&rinfo, 0, sizeof(rinfo));
+  bool parsed = nhub_parse_release_assets(rel_json, &rinfo);
+  free(rel_json);
+  if (!parsed || rinfo.tag_name[0] == '\0') {
+    nhub_release_assets_free(&rinfo);
+    snprintf(out->error, sizeof(out->error), "invalid release metadata for %s", app->repo);
+    return false;
+  }
+  snprintf(out->latest_tag, sizeof(out->latest_tag), "%s", rinfo.tag_name);
+  snprintf(out->html_url, sizeof(out->html_url), "%s", rinfo.html_url);
+  nhub_release_assets_free(&rinfo);
+
+  if (out->current_version[0] != '\0' && nhub_semver_is_valid(out->current_version)) {
+    out->update_available = nhub_is_update_available(out->current_version, out->latest_tag);
+  } else {
+    out->update_available = true;
+  }
+  out->ok = true;
   return true;
 }
 

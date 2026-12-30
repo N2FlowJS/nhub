@@ -653,6 +653,31 @@ static int test_app_installer_helpers(void) {
   nhub_self_update_result_t sres;
   CHECK(!nhub_self_update(&bad_sopts, &sres));
   CHECK(!sres.ok && sres.error[0] != '\0');
+
+  /* Offline nhub_check_app_release tests */
+  const char *chk_rel_path = "nhub_test_check_release.json";
+  FILE *fp_chk = fopen(chk_rel_path, "wb");
+  CHECK(fp_chk != NULL);
+  const char *chk_json =
+      "{\"tag_name\":\"v0.2.0\",\"html_url\":\"https://github.com/N2FlowJS/nhub/releases/tag/v0.2.0\",\"assets\":[]}";
+  CHECK(fwrite(chk_json, 1U, strlen(chk_json), fp_chk) == strlen(chk_json));
+  CHECK(fclose(fp_chk) == 0);
+
+  nhub_release_check_result_t cres;
+  CHECK(nhub_check_app_release(&self_app, "0.1.2", chk_rel_path, &cres));
+  CHECK(cres.ok && cres.update_available);
+  CHECK(strcmp(cres.latest_tag, "v0.2.0") == 0);
+  CHECK(strcmp(cres.app_id, "nhub") == 0);
+
+  CHECK(nhub_check_app_release(&self_app, "0.2.0", chk_rel_path, &cres));
+  CHECK(cres.ok && !cres.update_available);
+
+  CHECK(nhub_check_app_release(&self_app, NULL, chk_rel_path, &cres));
+  CHECK(cres.ok && cres.update_available);
+
+  CHECK(!nhub_check_app_release(NULL, "0.1.2", chk_rel_path, &cres));
+  CHECK(!cres.ok && cres.error[0] != '\0');
+  (void)remove(chk_rel_path);
   return 0;
 }
 

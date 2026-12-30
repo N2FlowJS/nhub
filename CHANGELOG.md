@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Per-Row Update Checking & Dedicated `nhub` Self-Update Row in `nhub-studio` (`src/app_installer.h`, `apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/`)**:
+  - Added `nhub_release_check_result_t` and `nhub_check_app_release()` in `src/app_installer.h` (tested in `nhub_suite`) to fetch each repository's latest GitHub Release tag and compare against the detected local version without downloading full archives.
+  - Added `extract_semver_from_version_output()`, `RowUpdatePhase`, `AppRowUpdateState`, `format_row_update_status()`, and `summarize_all_updates_toast()` in `apps/studio_release.hpp` (tested in `nhub_studio_release_suite`), plus `probe_binary_version()` detecting installed SemVer for each app (`nbase`, `nflow`, etc.).
+  - Upgraded both Linux GTK3 (`GtkScrolledWindow`, `self_card_slot`, per-row `Check` + `Update`/`Install` actions) and Windows Win32 (`1100x990` layout) `nhub-studio` with:
+    - A dedicated **`nhub (This App)`** self-update card showing `NHUB_VERSION_STR`, independent update status (`Up to date`, `Update vX`, `Checking...`, `Updating...`, `Restart Hub`, or `Error`), and inline `Check` / `Update` / `Releases` buttons.
+    - Independent per-row update status badges, detail lines, and inline `nui` skeleton placeholders on every app card (`nbase`, `nflow`, ...) updated individually as each row completes, driven by per-row `Check` or header `Check Updates`.
+
 - **Shared `nui` Skeleton Loading Placeholders During Async App Install & Self-Update in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
   - Added `InstallBusyCopy`, `format_install_busy_copy()`, and `is_app_install_busy()` helpers in `apps/studio_release.hpp` (tested in `nhub_studio_release_suite`) plus `busy_target` / `busy_self_update` state tracking in `WinState` and `GtkHubState`.
   - Rendered `nui::gtk3::make_skeleton_line()` / `nui::gtk3::make_skeleton_card()` (Linux GTK3) and `nui::win32::draw_skeleton_lines()` (Windows Win32) placeholders with warning tone status indicators whenever an async app install/update or `Update Hub` self-update is in progress.
