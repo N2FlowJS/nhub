@@ -1323,6 +1323,36 @@ inline HubStatusDotCopy summarize_hub_status_dot(
   return out;
 }
 
+struct HubBreadcrumbCopy {
+  const char *root_label = "N2FlowJS Hub";
+  std::string scope_label;
+  std::string leaf_label;
+};
+
+inline HubBreadcrumbCopy format_hub_breadcrumbs(
+    AppFilterMode mode,
+    const std::string &query,
+    const ReleaseViewState *release = nullptr) {
+  HubBreadcrumbCopy out;
+  out.root_label = "N2FlowJS Hub";
+  out.scope_label = app_filter_label(mode);
+  const std::string q = trim_ascii_copy(query);
+  if (release && release->active) {
+    if (!release->tag.empty()) {
+      out.leaf_label = std::string("Verify: ") + release->tag;
+    } else if (!release->asset.empty()) {
+      out.leaf_label = std::string("Verify: ") + release->asset;
+    } else {
+      out.leaf_label = "Release Verification";
+    }
+  } else if (!q.empty()) {
+    out.leaf_label = std::string("Search: ") + q;
+  } else {
+    out.leaf_label = "Managed Apps";
+  }
+  return out;
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */

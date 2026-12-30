@@ -619,6 +619,27 @@ int main() {
     CHECK(summarize_all_updates_toast(3U, 0U, 0U) == "Checked 3 items: all up to date.");
     CHECK(summarize_all_updates_toast(3U, 1U, 0U) == "Checked 3 items: 1 update available.");
     CHECK(summarize_all_updates_toast(3U, 2U, 1U) == "Checked 3 items: 2 updates available, 1 check failed.");
+
+    const auto bc_def = format_hub_breadcrumbs(AppFilterMode::ALL, "", nullptr);
+    CHECK(std::strcmp(bc_def.root_label, "N2FlowJS Hub") == 0);
+    CHECK(bc_def.scope_label == "All Apps");
+    CHECK(bc_def.leaf_label == "Managed Apps");
+
+    const auto bc_srch = format_hub_breadcrumbs(AppFilterMode::INSTALLED, "  nbase ", nullptr);
+    CHECK(bc_srch.scope_label == "Installed Only");
+    CHECK(bc_srch.leaf_label == "Search: nbase");
+
+    ReleaseViewState r_bc;
+    r_bc.active = true;
+    r_bc.tag = "v1.35.54";
+    const auto bc_rel = format_hub_breadcrumbs(AppFilterMode::RUNNING, "ignored", &r_bc);
+    CHECK(bc_rel.scope_label == "Running Only");
+    CHECK(bc_rel.leaf_label == "Verify: v1.35.54");
+
+    r_bc.tag.clear();
+    r_bc.asset = "nbase.tar.gz";
+    const auto bc_asset = format_hub_breadcrumbs(AppFilterMode::ALL, "", &r_bc);
+    CHECK(bc_asset.leaf_label == "Verify: nbase.tar.gz");
   }
 
   std::remove(valid_reg.c_str());

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Shared `nui` Live Context Breadcrumbs in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
+  - Added `HubBreadcrumbCopy` and `format_hub_breadcrumbs()` in `apps/studio_release.hpp` (tested in `nhub_studio_release_suite`) summarizing the active app filter scope, trimmed search query, or verified release tag/asset.
+  - Integrated `nui::gtk3::make_breadcrumbs()` (with `GtkLabel` fallback) into Linux GTK3 `nhub-studio` (`breadcrumb_slot`) and `nui::win32::draw_breadcrumbs()` into Windows Win32 `nhub-studio`, auto-refreshing across filter chip/dropdown changes, live search, registry reloads, and release verification actions.
+
 ## [0.1.3] - 2026-12-30
 
 ### Added

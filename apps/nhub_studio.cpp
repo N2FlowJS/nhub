@@ -1341,7 +1341,17 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
       nui::win32::draw_chip(hdc, chip_rc[ci], wlbl.c_str(), ci == active_ci, g_win.theme, wcnt.c_str());
     }
     const size_t vis = count_visible_apps(g_win.snap, g_win.app_filter, g_win.search_query);
-    const int summary_left = (w >= 640) ? 568 : (chip_rc[2].right + 12);
+    if (w >= 860) {
+      const HubBreadcrumbCopy bc =
+          format_hub_breadcrumbs(g_win.app_filter, g_win.search_query, &g_win.release);
+      const std::wstring w_root = utf8_to_wide(bc.root_label ? bc.root_label : "");
+      const std::wstring w_scope = utf8_to_wide(bc.scope_label);
+      const std::wstring w_leaf = utf8_to_wide(bc.leaf_label);
+      const wchar_t *bc_items[3] = {w_root.c_str(), w_scope.c_str(), w_leaf.c_str()};
+      RECT bc_rc = {572, 188, w - 120, 214};
+      nui::win32::draw_breadcrumbs(hdc, bc_rc, bc_items, 3U, g_win.theme);
+    }
+    const int summary_left = (w >= 860) ? (w - 116) : ((w >= 640) ? 568 : (chip_rc[2].right + 12));
     if (w - 20 > summary_left) {
       std::string match_str =
           std::to_string(vis) + " / " + std::to_string(g_win.snap.apps.size()) + " apps";
@@ -2433,6 +2443,7 @@ struct GtkHubState {
   HubCliOptions opts;
   GtkWidget *window = nullptr;
   GtkWidget *header_dot_slot = nullptr;
+  GtkWidget *breadcrumb_slot = nullptr;
   GtkWidget *check_all_btn = nullptr;
   GtkWidget *self_card_slot = nullptr;
   GtkWidget *self_update_btn = nullptr;
@@ -2509,6 +2520,28 @@ void update_gtk_header_dot(GtkHubState *st) {
   gtk_widget_set_valign(dot, GTK_ALIGN_CENTER);
   gtk_box_pack_start(GTK_BOX(st->header_dot_slot), dot, FALSE, FALSE, 0);
   gtk_widget_show_all(st->header_dot_slot);
+}
+
+void update_gtk_breadcrumbs(GtkHubState *st) {
+  if (!st || !st->breadcrumb_slot) return;
+  clear_gtk_container(st->breadcrumb_slot);
+  const HubBreadcrumbCopy bc =
+      format_hub_breadcrumbs(st->app_filter, st->search_query, &st->release);
+#ifdef NHUB_HAS_NUI
+  const nui::gtk3::BreadcrumbItem items[3] = {
+      {bc.root_label ? bc.root_label : "", false},
+      {bc.scope_label.c_str(), false},
+      {bc.leaf_label.c_str(), true},
+  };
+  GtkWidget *w = nui::gtk3::make_breadcrumbs(items, 3U);
+#else
+  const std::string line = std::string(bc.root_label ? bc.root_label : "") + " / " +
+                           bc.scope_label + " / " + bc.leaf_label;
+  GtkWidget *w = gtk_label_new(line.c_str());
+#endif
+  gtk_widget_set_halign(w, GTK_ALIGN_START);
+  gtk_box_pack_start(GTK_BOX(st->breadcrumb_slot), w, FALSE, FALSE, 0);
+  gtk_widget_show_all(st->breadcrumb_slot);
 }
 
 void free_g_string(gpointer data, GClosure *) {
@@ -3167,6 +3200,7 @@ size_t populate_apps(GtkHubState *st) {
         compute_install_percent(st->snap.total_installed, st->snap.total_bins));
   }
 #endif
+  update_gtk_breadcrumbs(st);
 
   if (st->snap.apps.empty()) {
     const EmptyStateCopy ac = apps_empty_state_copy();
@@ -3336,6 +3370,7 @@ size_t populate_apps(GtkHubState *st) {
 
 void update_gtk_release_card(GtkHubState *st) {
   if (!st) return;
+  update_gtk_breadcrumbs(st);
   if (st->release_badge_slot) {
     clear_gtk_container(st->release_badge_slot);
     if (st->release.active) {
@@ -3835,6 +3870,11 @@ int main(int argc, char **argv) {
   GtkWidget *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
   gtk_container_set_border_width(GTK_CONTAINER(body), 16);
   gtk_box_pack_start(GTK_BOX(root), body, TRUE, TRUE, 0);
+
+  st.breadcrumb_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_set_halign(st.breadcrumb_slot, GTK_ALIGN_START);
+  gtk_box_pack_start(GTK_BOX(body), st.breadcrumb_slot, FALSE, FALSE, 0);
+  update_gtk_breadcrumbs(&st);
 
   GtkWidget *kpi_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
   gtk_box_set_homogeneous(GTK_BOX(kpi_row), TRUE);
