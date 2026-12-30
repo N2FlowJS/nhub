@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added unit and CLI regression tests covering multi-arch selection, overlong prefix rejection, and `.old` binary rollback on archives missing `bin/` executables (`nhub_suite`, `nhub_cli_smoke`).
 
 ### Added
+- **Shared `nui` Activity Spinners in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
+  - Added `HubSpinnerCopy` and `format_row_spinner_copy()` in `apps/studio_release.hpp` (tested in `nhub_studio_release_suite`) mapping per-row `CHECKING`, `UPDATING`, and active install/self-update states to `Checking <id>...` / `Verifying <id> SHA-256...` labels.
+  - Integrated `nui::gtk3::make_spinner()` (with `GtkSpinner` + `GtkLabel` fallback) on Linux GTK3 and `nui::win32::draw_spinner()` (driven by `ID_TIMER_SPINNER` 80 ms, auto-stopped when idle) on Windows Win32 across both the `nhub (This App)` self-update card and every managed app row during async checks and downloads.
+
 - **Shared `nui` 3-Step Self-Update Stepper in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
   - Added `SelfUpdateStepperState` and `format_self_update_stepper()` in `apps/studio_release.hpp` (tested in `nhub_studio_release_suite`) mapping `RowUpdatePhase`, `install_busy`, and `busy_self_update` to the 3-step `Check -> Verify SHA-256 -> Install / Restart` workflow (`0=PENDING, 1=ACTIVE, 2=DONE` matching `nui::*::StepState`).
   - Integrated `nui::gtk3::make_stepper()` (with `GtkLabel` fallback) on Linux GTK3 and `nui::win32::draw_stepper()` (with GDI fallback, expanding the self-update card to `y=224..326` and default window height to `1010px`) on Windows Win32 inside the dedicated **`nhub (This App)`** self-update card without overlapping existing controls.

@@ -1452,6 +1452,34 @@ inline SelfUpdateStepperState format_self_update_stepper(
   }
 }
 
+struct HubSpinnerCopy {
+  bool active = false;
+  int size_px = 14;
+  std::string label;
+};
+
+inline HubSpinnerCopy format_row_spinner_copy(
+    RowUpdatePhase phase,
+    bool install_busy,
+    bool busy_this_row,
+    const char *target_id) {
+  HubSpinnerCopy out;
+  const char *id = (target_id && target_id[0] != '\0') ? target_id : "app";
+  if (phase == RowUpdatePhase::CHECKING) {
+    out.active = true;
+    out.size_px = 14;
+    out.label = std::string("Checking ") + id + "...";
+    return out;
+  }
+  if (phase == RowUpdatePhase::UPDATING || (install_busy && busy_this_row)) {
+    out.active = true;
+    out.size_px = 14;
+    out.label = std::string("Verifying ") + id + " SHA-256...";
+    return out;
+  }
+  return out;
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */

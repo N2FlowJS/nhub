@@ -712,6 +712,22 @@ int main() {
 
     const auto stp_err = format_self_update_stepper(RowUpdatePhase::FAILED, false, false);
     CHECK(stp_err.visible && stp_err.states[0] == 2 && stp_err.states[1] == 0 && stp_err.states[2] == 0);
+
+    /* Per-row & self-update activity spinner state mapping */
+    const auto sp_idle = format_row_spinner_copy(RowUpdatePhase::IDLE, false, false, "nbase");
+    CHECK(!sp_idle.active && sp_idle.label.empty());
+
+    const auto sp_chk = format_row_spinner_copy(RowUpdatePhase::CHECKING, false, false, "nflow");
+    CHECK(sp_chk.active && sp_chk.size_px == 14 && sp_chk.label == "Checking nflow...");
+
+    const auto sp_upd = format_row_spinner_copy(RowUpdatePhase::UPDATING, false, false, "nhub");
+    CHECK(sp_upd.active && sp_upd.label == "Verifying nhub SHA-256...");
+
+    const auto sp_busy = format_row_spinner_copy(RowUpdatePhase::IDLE, true, true, "");
+    CHECK(sp_busy.active && sp_busy.label == "Verifying app SHA-256...");
+
+    const auto sp_other = format_row_spinner_copy(RowUpdatePhase::IDLE, true, false, "nbase");
+    CHECK(!sp_other.active);
   }
 
   std::remove(valid_reg.c_str());

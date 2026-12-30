@@ -848,6 +848,7 @@ constexpr int ID_BTN_INSTALL_BASE = 600;
 constexpr int ID_BTN_CHECK_BASE = 750;
 constexpr UINT_PTR ID_TIMER_REFRESH = 401;
 constexpr UINT_PTR ID_TIMER_QUICK_PROBE = 402;
+constexpr UINT_PTR ID_TIMER_SPINNER = 403;
 constexpr UINT WM_APP_INSTALL_DONE = WM_APP + 1;
 constexpr UINT WM_APP_SELF_UPDATE_DONE = WM_APP + 2;
 constexpr UINT WM_APP_ROW_CHECK_DONE = WM_APP + 3;
@@ -878,6 +879,7 @@ struct WinState {
   bool install_busy = false;
   bool check_all_busy = false;
   bool busy_self_update = false;
+  int spinner_phase = 0;
   std::string busy_target;
   std::map<std::string, AppRowUpdateState> row_updates;
   std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
@@ -1450,12 +1452,30 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 #endif
       if (busy_step && w >= 760) {
-        RECT ssk = {524, 296, w - 36, 308};
-        nui::win32::draw_skeleton_lines(hdc, ssk, 1U, g_win.theme, 10, 2);
+        const HubSpinnerCopy hsp = format_row_spinner_copy(
+            self_st.phase, g_win.install_busy, g_win.busy_self_update, "nhub");
+        RECT ssk = {524, 291, w - 36, 313};
+        if (hsp.active) {
+          std::wstring wsp = utf8_to_wide(hsp.label);
+#ifdef NHUB_HAS_NUI
+          nui::win32::draw_spinner(hdc, ssk, g_win.spinner_phase, wsp.c_str(), g_win.theme, hsp.size_px);
+#else
+          DrawTextW(hdc, wsp.c_str(), -1, &ssk, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+#endif
+        } else {
+          nui::win32::draw_skeleton_lines(hdc, ssk, 1U, g_win.theme, 10, 2);
+        }
       }
     } else if (self_st.phase == RowUpdatePhase::CHECKING || self_st.phase == RowUpdatePhase::UPDATING) {
-      RECT ssk = {36, 294, w - 36, 306};
-      nui::win32::draw_skeleton_lines(hdc, ssk, 1U, g_win.theme, 10, 2);
+      const HubSpinnerCopy hsp = format_row_spinner_copy(
+          self_st.phase, g_win.install_busy, g_win.busy_self_update, "nhub");
+      RECT ssk = {36, 291, w - 36, 313};
+      std::wstring wsp = utf8_to_wide(hsp.label);
+#ifdef NHUB_HAS_NUI
+      nui::win32::draw_spinner(hdc, ssk, g_win.spinner_phase, wsp.c_str(), g_win.theme, hsp.size_px);
+#else
+      DrawTextW(hdc, wsp.c_str(), -1, &ssk, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+#endif
     }
   }
 
@@ -1515,9 +1535,18 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
       nui::win32::draw_badge_tone(
           hdc, rbadge_rc, w_rbadge.c_str(), g_win.theme.font_bold, p,
           nui_tone_from_name(rcopy.tone));
-      if (rst.phase == RowUpdatePhase::CHECKING || rst.phase == RowUpdatePhase::UPDATING) {
-        RECT rsk = {172, y + 63, w - 36, y + 76};
-        nui::win32::draw_skeleton_lines(hdc, rsk, 1U, g_win.theme, 11, 2);
+      const bool busy_this = is_app_install_busy(
+          g_win.install_busy, g_win.busy_self_update, g_win.busy_target, app.id);
+      const HubSpinnerCopy rsp = format_row_spinner_copy(
+          rst.phase, g_win.install_busy, busy_this, app.id.c_str());
+      if (rsp.active) {
+        RECT rsk = {172, y + 58, w - 36, y + 80};
+        std::wstring wrsp = utf8_to_wide(rsp.label);
+#ifdef NHUB_HAS_NUI
+        nui::win32::draw_spinner(hdc, rsk, g_win.spinner_phase, wrsp.c_str(), g_win.theme, rsp.size_px);
+#else
+        DrawTextW(hdc, wrsp.c_str(), -1, &rsk, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+#endif
       } else {
         RECT rtxt = {172, y + 58, w - 36, y + 80};
         SelectObject(hdc, g_win.theme.font_ui);
@@ -1769,6 +1798,25 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     }
     case WM_TIMER:
+      if (wp == ID_TIMER_SPINNER) {
+        bool any_busy = g_win.install_busy || g_win.check_all_busy;
+        if (!any_busy) {
+          for (const auto &kv : g_win.row_updates) {
+            if (kv.second.phase == RowUpdatePhase::CHECKING ||
+                kv.second.phase == RowUpdatePhase::UPDATING) {
+              any_busy = true;
+              break;
+            }
+          }
+        }
+        if (any_busy) {
+          g_win.spinner_phase = (g_win.spinner_phase + 24) % 360;
+          InvalidateRect(hwnd, nullptr, FALSE);
+        } else {
+          KillTimer(hwnd, ID_TIMER_SPINNER);
+        }
+        return 0;
+      }
       if (wp == ID_TIMER_QUICK_PROBE) {
         KillTimer(hwnd, ID_TIMER_QUICK_PROBE);
       }
@@ -1942,6 +1990,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         self_st.local_version = NHUB_VERSION_STR;
         self_st.phase = RowUpdatePhase::CHECKING;
         self_st.detail.clear();
+        SetTimer(hwnd, ID_TIMER_SPINNER, 80, nullptr);
         g_win.status_text = "Checking N2FlowJS/nhub for updates...";
         g_win.status_tone = "neutral";
         layout_win_controls(hwnd);
@@ -1966,6 +2015,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (id == ID_BTN_CHECK_ALL) {
         if (g_win.check_all_busy) return 0;
         g_win.check_all_busy = true;
+        SetTimer(hwnd, ID_TIMER_SPINNER, 80, nullptr);
         auto &self_st = g_win.row_updates["nhub"];
         self_st.local_version = NHUB_VERSION_STR;
         if (self_st.phase != RowUpdatePhase::UPDATING) {
@@ -2039,6 +2089,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g_win.install_busy = true;
         g_win.busy_self_update = true;
         g_win.busy_target = "nhub";
+        SetTimer(hwnd, ID_TIMER_SPINNER, 80, nullptr);
         auto &self_st = g_win.row_updates["nhub"];
         self_st.local_version = NHUB_VERSION_STR;
         self_st.phase = RowUpdatePhase::UPDATING;
@@ -2195,6 +2246,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         rst.local_version = app.installed_version;
         rst.phase = RowUpdatePhase::CHECKING;
         rst.detail.clear();
+        SetTimer(hwnd, ID_TIMER_SPINNER, 80, nullptr);
         g_win.status_text = "Checking GitHub Releases for " + app.id + "...";
         g_win.status_tone = "neutral";
         layout_win_controls(hwnd);
@@ -2230,6 +2282,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g_win.install_busy = true;
         g_win.busy_self_update = false;
         g_win.busy_target = app.id;
+        SetTimer(hwnd, ID_TIMER_SPINNER, 80, nullptr);
         auto &rst = g_win.row_updates[app.id];
         rst.phase = RowUpdatePhase::UPDATING;
         rst.detail.clear();
@@ -2442,6 +2495,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (g_win.alive) g_win.alive->store(false);
       KillTimer(hwnd, ID_TIMER_REFRESH);
       KillTimer(hwnd, ID_TIMER_QUICK_PROBE);
+      KillTimer(hwnd, ID_TIMER_SPINNER);
 #ifdef NHUB_HAS_NUI
       g_win.theme.destroy();
 #endif
@@ -2534,6 +2588,7 @@ struct GtkHubState {
   bool install_busy = false;
   bool check_all_busy = false;
   bool busy_self_update = false;
+  int spinner_phase = 0;
   std::string busy_target;
   std::map<std::string, AppRowUpdateState> row_updates;
   std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
@@ -3296,11 +3351,23 @@ void populate_self_card(GtkHubState *st) {
     gtk_box_pack_start(GTK_BOX(card), slbl, FALSE, FALSE, 0);
 #endif
   }
+  const HubSpinnerCopy self_sp = format_row_spinner_copy(
+      self_st.phase, st->install_busy, st->busy_self_update, "nhub");
+  if (self_sp.active) {
 #ifdef NHUB_HAS_NUI
-  if (self_st.phase == RowUpdatePhase::CHECKING || self_st.phase == RowUpdatePhase::UPDATING) {
-    gtk_box_pack_start(GTK_BOX(card), nui::gtk3::make_skeleton_line(12, -1), FALSE, FALSE, 0);
-  }
+    gtk_box_pack_start(
+        GTK_BOX(card),
+        nui::gtk3::make_spinner(self_sp.label.c_str(), self_sp.size_px, true),
+        FALSE, FALSE, 0);
+#else
+    GtkWidget *sbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *spw = gtk_spinner_new();
+    gtk_spinner_start(GTK_SPINNER(spw));
+    gtk_box_pack_start(GTK_BOX(sbox), spw, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(sbox), gtk_label_new(self_sp.label.c_str()), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(card), sbox, FALSE, FALSE, 0);
 #endif
+  }
   gtk_box_pack_start(GTK_BOX(st->self_card_slot), card, TRUE, TRUE, 0);
   gtk_widget_show_all(st->self_card_slot);
 }
@@ -3443,13 +3510,19 @@ size_t populate_apps(GtkHubState *st) {
     const RowUpdateBadgeCopy rcopy = format_row_update_status(
         app.id, false, app.installed_bins, app.target_bins, rst);
     GtkWidget *upd_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    const HubSpinnerCopy row_sp = format_row_spinner_copy(
+        rst.phase, st->install_busy,
+        !st->busy_self_update && st->busy_target == app.id, app.id.c_str());
 #ifdef NHUB_HAS_NUI
     gtk_box_pack_start(
         GTK_BOX(upd_row),
         nui::gtk3::make_badge_tone(rcopy.badge.c_str(), nui_tone_from_name(rcopy.tone)),
         FALSE, FALSE, 0);
-    if (rst.phase == RowUpdatePhase::CHECKING || rst.phase == RowUpdatePhase::UPDATING) {
-      gtk_box_pack_start(GTK_BOX(upd_row), nui::gtk3::make_skeleton_line(12, -1), TRUE, TRUE, 0);
+    if (row_sp.active) {
+      gtk_box_pack_start(
+          GTK_BOX(upd_row),
+          nui::gtk3::make_spinner(row_sp.label.c_str(), row_sp.size_px, true),
+          TRUE, TRUE, 0);
     } else {
       GtkWidget *udesc = gtk_label_new(rcopy.detail.c_str());
       gtk_widget_set_halign(udesc, GTK_ALIGN_START);
