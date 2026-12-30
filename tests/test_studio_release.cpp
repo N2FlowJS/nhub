@@ -388,6 +388,15 @@ int main() {
   CHECK(format_app_install_status("nflow", false, "", 0U, 4U, "", "SHA-256 checksum mismatch") ==
         "Install failed for nflow: SHA-256 checksum mismatch");
 
+  CHECK(format_self_update_status(true, false, false, "0.1.2", "v0.1.2", "/tmp/nhub", "") ==
+        "nhub v0.1.2 is already up to date (v0.1.2).");
+  CHECK(format_self_update_status(true, false, true, "0.1.2", "v0.1.3", "/tmp/nhub", "") ==
+        "Update available for nhub: 0.1.2 -> v0.1.3.");
+  CHECK(format_self_update_status(true, true, true, "0.1.2", "v0.1.3", "/tmp/nhub", "") ==
+        "Updated nhub to v0.1.3 (SHA-256 verified) -> /tmp/nhub. Restart nhub-studio to use the new version.");
+  CHECK(format_self_update_status(false, false, false, "0.1.2", "", "", "SHA-256 mismatch") ==
+        "Self-update failed: SHA-256 mismatch");
+
   /* Release assets table rows & sliding active window */
   {
     ReleaseViewState empty_rv;

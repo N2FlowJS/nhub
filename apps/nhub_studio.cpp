@@ -694,6 +694,7 @@ constexpr int ID_BTN_LOAD_REGISTRY = 113;
 constexpr int ID_BTN_ASSET_PREV = 114;
 constexpr int ID_BTN_ASSET_NEXT = 115;
 constexpr int ID_BTN_LIVE_PROBE_SWITCH = 116;
+constexpr int ID_BTN_SELF_UPDATE = 117;
 constexpr int ID_BTN_BASE = 200;
 constexpr int ID_BTN_LAUNCH_BASE = 300;
 constexpr int ID_BTN_DAEMON_BASE = 450;
@@ -701,10 +702,15 @@ constexpr int ID_BTN_INSTALL_BASE = 600;
 constexpr UINT_PTR ID_TIMER_REFRESH = 401;
 constexpr UINT_PTR ID_TIMER_QUICK_PROBE = 402;
 constexpr UINT WM_APP_INSTALL_DONE = WM_APP + 1;
+constexpr UINT WM_APP_SELF_UPDATE_DONE = WM_APP + 2;
 
 struct WinInstallDonePayload {
   std::string app_id;
   nhub_install_result_t result;
+};
+
+struct WinSelfUpdateDonePayload {
+  nhub_self_update_result_t result;
 };
 
 struct WinState {
@@ -730,6 +736,7 @@ struct WinState {
   HWND btn_verify = nullptr;
   HWND btn_registry = nullptr;
   HWND btn_reload = nullptr;
+  HWND btn_self_update = nullptr;
   HWND btn_theme = nullptr;
   HWND btn_open_release = nullptr;
   HWND btn_open_download = nullptr;
@@ -815,19 +822,23 @@ void layout_win_controls(HWND hwnd) {
   int w = rc.right - rc.left;
   if (w < 320) w = 320;
   if (g_win.btn_release_json) {
-    MoveWindow(g_win.btn_release_json, w - 512, 22, 76, 26, TRUE);
+    MoveWindow(g_win.btn_release_json, w - 608, 22, 76, 26, TRUE);
   }
   if (g_win.btn_checksums) {
-    MoveWindow(g_win.btn_checksums, w - 430, 22, 84, 26, TRUE);
+    MoveWindow(g_win.btn_checksums, w - 526, 22, 84, 26, TRUE);
   }
   if (g_win.btn_verify) {
-    MoveWindow(g_win.btn_verify, w - 340, 22, 82, 26, TRUE);
+    MoveWindow(g_win.btn_verify, w - 436, 22, 82, 26, TRUE);
   }
   if (g_win.btn_registry) {
-    MoveWindow(g_win.btn_registry, w - 252, 22, 74, 26, TRUE);
+    MoveWindow(g_win.btn_registry, w - 348, 22, 74, 26, TRUE);
   }
   if (g_win.btn_reload) {
-    MoveWindow(g_win.btn_reload, w - 172, 22, 72, 26, TRUE);
+    MoveWindow(g_win.btn_reload, w - 268, 22, 72, 26, TRUE);
+  }
+  if (g_win.btn_self_update) {
+    MoveWindow(g_win.btn_self_update, w - 190, 22, 90, 26, TRUE);
+    EnableWindow(g_win.btn_self_update, g_win.install_busy ? FALSE : TRUE);
   }
   if (g_win.btn_theme) {
     MoveWindow(g_win.btn_theme, w - 94, 22, 74, 26, TRUE);
@@ -1066,10 +1077,10 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
   SetBkMode(hdc, TRANSPARENT);
   HFONT oldf = reinterpret_cast<HFONT>(SelectObject(hdc, g_win.theme.font_ui));
 
-  if (w >= 930) {
+  if (w >= 1020) {
     const HubStatusDotCopy hs = summarize_hub_status_dot(
         g_win.live_probe_enabled, g_win.snap.total_running, g_win.snap.apps.size());
-    RECT dot_rc = {w - 644, 22, w - 520, 48};
+    RECT dot_rc = {w - 740, 22, w - 616, 48};
     const std::wstring wdot = utf8_to_wide(hs.label);
     nui::win32::draw_status_dot(hdc, dot_rc, wdot.c_str(), nui_tone_from_name(hs.tone), g_win.theme);
   }
@@ -1346,6 +1357,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       g_win.btn_verify = make_win_button(hwnd, L"Verify File", ID_BTN_VERIFY_FILE, 0, 0, 82, 26);
       g_win.btn_registry = make_win_button(hwnd, L"Registry", ID_BTN_LOAD_REGISTRY, 0, 0, 74, 26);
       g_win.btn_reload = make_win_button(hwnd, L"Reload", ID_BTN_RELOAD, 0, 0, 72, 26);
+      g_win.btn_self_update = make_win_button(hwnd, L"Update Hub", ID_BTN_SELF_UPDATE, 0, 0, 90, 26);
       g_win.btn_theme = make_win_button(hwnd, L"Dark", ID_BTN_THEME, 0, 0, 90, 26);
 #ifdef NHUB_HAS_NUI
       g_win.edt_search = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
@@ -1542,6 +1554,34 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
+      if (id == ID_BTN_SELF_UPDATE) {
+        if (g_win.install_busy) return 0;
+        g_win.install_busy = true;
+        if (g_win.btn_self_update) EnableWindow(g_win.btn_self_update, FALSE);
+        for (HWND b : g_win.btn_installs) {
+          if (b) EnableWindow(b, FALSE);
+        }
+        g_win.status_text = "Checking N2FlowJS/nhub GitHub Releases for self-update...";
+        g_win.status_tone = "neutral";
+        InvalidateRect(hwnd, nullptr, TRUE);
+
+        auto alive = g_win.alive;
+        std::thread([hwnd, alive]() {
+          nhub_self_update_opts_t sopts;
+          std::memset(&sopts, 0, sizeof(sopts));
+          sopts.is_windows = true;
+          auto *payload = new WinSelfUpdateDonePayload();
+          (void)nhub_self_update(&sopts, &payload->result);
+          if (alive && alive->load()) {
+            if (!PostMessageW(hwnd, WM_APP_SELF_UPDATE_DONE, 0, reinterpret_cast<LPARAM>(payload))) {
+              delete payload;
+            }
+          } else {
+            delete payload;
+          }
+        }).detach();
+        return 0;
+      }
       if (id == ID_BTN_OPEN_RELEASE && nhub_valid_github_url(g_win.release.html_url.c_str())) {
 #ifdef NHUB_HAS_NUI
         (void)nui::win32::open_url_safe(g_win.release.html_url.c_str());
@@ -1664,6 +1704,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           return 0;
         }
         g_win.install_busy = true;
+        if (g_win.btn_self_update) EnableWindow(g_win.btn_self_update, FALSE);
         for (HWND b : g_win.btn_installs) {
           if (b) EnableWindow(b, FALSE);
         }
@@ -1700,6 +1741,20 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_win.opts.registry_path.c_str(), g_win.opts.bin_dir.c_str(), !g_win.opts.custom_bin_dir);
         g_win.status_text = format_app_install_status(
             payload->app_id, r.ok, r.tag, r.installed_bins, r.target_bins, r.install_dir, r.error);
+        g_win.status_tone = action_result_tone(r.ok);
+      }
+      rebuild_release_buttons(hwnd);
+      layout_win_controls(hwnd);
+      InvalidateRect(hwnd, nullptr, TRUE);
+      return 0;
+    }
+    case WM_APP_SELF_UPDATE_DONE: {
+      std::unique_ptr<WinSelfUpdateDonePayload> payload(reinterpret_cast<WinSelfUpdateDonePayload *>(lp));
+      g_win.install_busy = false;
+      if (payload) {
+        const auto &r = payload->result;
+        g_win.status_text = format_self_update_status(
+            r.ok, r.updated, r.update_available, r.current_version, r.latest_tag, r.install_dir, r.error);
         g_win.status_tone = action_result_tone(r.ok);
       }
       rebuild_release_buttons(hwnd);
@@ -1845,7 +1900,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
       L"NHubStudioWindow",
       L"nhub \x2014 N2FlowJS Hub v" NHUB_VERSION_STR,
       WS_OVERLAPPEDWINDOW,
-      CW_USEDEFAULT, CW_USEDEFAULT, 960, 904,
+      CW_USEDEFAULT, CW_USEDEFAULT, 1040, 904,
       nullptr, nullptr, hInst, nullptr);
   if (!hwnd) return 1;
   if (hicon_big) {
@@ -1879,6 +1934,7 @@ struct GtkHubState {
   HubCliOptions opts;
   GtkWidget *window = nullptr;
   GtkWidget *header_dot_slot = nullptr;
+  GtkWidget *self_update_btn = nullptr;
   GtkWidget *theme_btn = nullptr;
   GtkWidget *search_entry = nullptr;
   GtkWidget *filter_combo = nullptr;
@@ -2046,7 +2102,56 @@ struct GtkInstallDonePayload {
   nhub_install_result_t result;
 };
 
+struct GtkSelfUpdateDonePayload {
+  GtkHubState *st = nullptr;
+  std::shared_ptr<std::atomic<bool>> alive;
+  nhub_self_update_result_t result;
+};
+
 size_t populate_apps(GtkHubState *st);
+
+gboolean on_gtk_self_update_done(gpointer data) {
+  std::unique_ptr<GtkSelfUpdateDonePayload> payload(static_cast<GtkSelfUpdateDonePayload *>(data));
+  if (!payload || !payload->alive || !payload->alive->load() || !payload->st) {
+    return G_SOURCE_REMOVE;
+  }
+  GtkHubState *st = payload->st;
+  st->install_busy = false;
+  if (st->self_update_btn) gtk_widget_set_sensitive(st->self_update_btn, TRUE);
+  populate_apps(st);
+  const auto &r = payload->result;
+  set_gtk_status(
+      st,
+      format_self_update_status(
+          r.ok, r.updated, r.update_available, r.current_version, r.latest_tag, r.install_dir, r.error),
+      action_result_tone(r.ok));
+  return G_SOURCE_REMOVE;
+}
+
+void on_self_update_hub(GtkButton *, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st || st->install_busy) return;
+  st->install_busy = true;
+  if (st->self_update_btn) gtk_widget_set_sensitive(st->self_update_btn, FALSE);
+  set_gtk_status(st, "Checking N2FlowJS/nhub GitHub Releases for self-update...", "neutral");
+  populate_apps(st);
+
+  auto alive = st->alive;
+  std::thread([st, alive]() {
+    nhub_self_update_opts_t sopts;
+    std::memset(&sopts, 0, sizeof(sopts));
+    sopts.is_windows = false;
+    auto *payload = new GtkSelfUpdateDonePayload();
+    payload->st = st;
+    payload->alive = alive;
+    (void)nhub_self_update(&sopts, &payload->result);
+    if (alive && alive->load()) {
+      g_idle_add(on_gtk_self_update_done, payload);
+    } else {
+      delete payload;
+    }
+  }).detach();
+}
 
 gboolean on_gtk_install_done(gpointer data) {
   std::unique_ptr<GtkInstallDonePayload> payload(static_cast<GtkInstallDonePayload *>(data));
@@ -2055,6 +2160,7 @@ gboolean on_gtk_install_done(gpointer data) {
   }
   GtkHubState *st = payload->st;
   st->install_busy = false;
+  if (st->self_update_btn) gtk_widget_set_sensitive(st->self_update_btn, TRUE);
   st->snap = load_hub_snapshot(
       st->opts.registry_path.c_str(), st->opts.bin_dir.c_str(), !st->opts.custom_bin_dir);
   populate_apps(st);
@@ -2089,6 +2195,7 @@ void on_install_app(GtkButton *btn, gpointer data) {
   }
 
   st->install_busy = true;
+  if (st->self_update_btn) gtk_widget_set_sensitive(st->self_update_btn, FALSE);
   set_gtk_status(st, "Downloading & verifying " + found->id + " from GitHub Releases...", "neutral");
   populate_apps(st);
 
@@ -2845,6 +2952,7 @@ int main(int argc, char **argv) {
   GtkWidget *verify_btn = nui::gtk3::make_button("Verify File", NUI_BTN_SECONDARY);
   GtkWidget *registry_btn = nui::gtk3::make_button("Registry", NUI_BTN_SECONDARY);
   GtkWidget *reload_btn = nui::gtk3::make_button("Reload", NUI_BTN_SECONDARY);
+  st.self_update_btn = nui::gtk3::make_button("Update Hub", NUI_BTN_SECONDARY);
   st.theme_btn = nui::gtk3::make_button("Dark", NUI_BTN_SECONDARY);
 #else
   GtkWidget *rel_btn = gtk_button_new_with_label("Release JSON");
@@ -2852,6 +2960,7 @@ int main(int argc, char **argv) {
   GtkWidget *verify_btn = gtk_button_new_with_label("Verify File");
   GtkWidget *registry_btn = gtk_button_new_with_label("Registry");
   GtkWidget *reload_btn = gtk_button_new_with_label("Reload");
+  st.self_update_btn = gtk_button_new_with_label("Update Hub");
   st.theme_btn = gtk_button_new_with_label("Dark");
 #endif
   g_signal_connect(rel_btn, "clicked", G_CALLBACK(on_load_release_json), &st);
@@ -2864,6 +2973,8 @@ int main(int argc, char **argv) {
   gtk_box_pack_start(GTK_BOX(right_box), registry_btn, FALSE, FALSE, 0);
   g_signal_connect(reload_btn, "clicked", G_CALLBACK(on_reload_registry), &st);
   gtk_box_pack_start(GTK_BOX(right_box), reload_btn, FALSE, FALSE, 0);
+  g_signal_connect(st.self_update_btn, "clicked", G_CALLBACK(on_self_update_hub), &st);
+  gtk_box_pack_start(GTK_BOX(right_box), st.self_update_btn, FALSE, FALSE, 0);
   g_signal_connect(st.theme_btn, "clicked", G_CALLBACK(on_toggle_theme), &st);
   gtk_box_pack_start(GTK_BOX(right_box), st.theme_btn, FALSE, FALSE, 0);
 

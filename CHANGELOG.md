@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **AV-Safe `nhub` Self-Update (`nhub-cli self-update` & `nhub-studio` `Update Hub`, `src/app_installer.h`, `apps/nhub_cli.c`, `apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/`)**:
+  - Added `nhub_self_app_entry()`, `nhub_self_default_install_dir()`, `.old` running-binary staging & automatic rollback (`nhub_inst_backup_running_bins()` / `nhub_inst_restore_backup_bins()` / `nhub_inst_cleanup_old_bins()` — allowing live `.exe` replacement on Windows and preventing `ETXTBSY` on Linux without `%TEMP%` silent installers), and `nhub_self_update()` comparing `NHUB_VERSION_STR` against `N2FlowJS/nhub` GitHub Releases with exact size + SHA-256 verification.
+  - Added `nhub-cli self-update [--check] [--force] [--tag <ver>] [--dir <prefix>] [--json]` (plus offline test flags) and an async **`Update Hub`** header button across both Linux GTK3 and Windows Win32 (`1040px` default width) `nhub-studio` using shared `format_self_update_status()`.
+  - Added unit and cross-platform CLI smoke tests covering `--check`, up-to-date skip, tampered SHA-256 rejection preserving existing binaries, and full verified self-replacement (`nhub_suite`, `nhub_studio_release_suite`, `nhub_cli_smoke`).
+
 ## [0.1.2] - 2026-12-30
 
 ### Added

@@ -889,6 +889,32 @@ inline std::string format_app_install_status(
   return msg;
 }
 
+inline std::string format_self_update_status(
+    bool ok,
+    bool updated,
+    bool update_available,
+    const std::string &current_ver,
+    const std::string &latest_tag,
+    const std::string &install_dir,
+    const std::string &err) {
+  if (!ok) {
+    return "Self-update failed: " + (!err.empty() ? err : std::string("unknown error"));
+  }
+  if (updated) {
+    std::string msg = "Updated nhub to " + latest_tag + " (SHA-256 verified)";
+    if (!install_dir.empty()) {
+      msg += " -> " + install_dir;
+    }
+    msg += ". Restart nhub-studio to use the new version.";
+    return msg;
+  }
+  if (update_available) {
+    return "Update available for nhub: " + current_ver + " -> " + latest_tag + ".";
+  }
+  return "nhub v" + current_ver + " is already up to date (" +
+         (!latest_tag.empty() ? latest_tag : std::string("latest")) + ").";
+}
+
 struct ReleaseAssetTableRow {
   std::string asset;
   std::string size;

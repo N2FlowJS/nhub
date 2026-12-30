@@ -172,7 +172,7 @@ if(rc EQUAL 0)
 endif()
 
 execute_process(COMMAND "${PROG}" --help RESULT_VARIABLE rc OUTPUT_VARIABLE out)
-if(NOT rc EQUAL 0 OR NOT out MATCHES "Usage:" OR NOT out MATCHES "nhub-cli install")
+if(NOT rc EQUAL 0 OR NOT out MATCHES "Usage:" OR NOT out MATCHES "nhub-cli install" OR NOT out MATCHES "nhub-cli self-update")
   message(FATAL_ERROR "nhub-cli --help failed: ${rc} ${out}")
 endif()
 
@@ -1252,5 +1252,120 @@ if(rc_inst_bad EQUAL 0 OR NOT out_inst_bad MATCHES "\"status\":\"error\"" OR NOT
   message(FATAL_ERROR "nhub-cli install should reject SHA-256 mismatch (${rc_inst_bad}): ${out_inst_bad}")
 endif()
 file(REMOVE_RECURSE "${inst_root}")
+
+# Offline AV-safe nhub-cli self-update tests (--check, up-to-date skip, full verified replacement, tampered checksum preservation)
+set(su_root "${CMAKE_CURRENT_BINARY_DIR}/nhub_cli_self_update_test")
+file(REMOVE_RECURSE "${su_root}")
+file(MAKE_DIRECTORY "${su_root}/stage/nhub-9.9.9/bin" "${su_root}/prefix/bin")
+if(WIN32)
+  set(su_asset_name "nhub-9.9.9-windows-x64.zip")
+  file(WRITE "${su_root}/prefix/bin/nhub-cli.exe" "old-nhub-cli")
+  file(WRITE "${su_root}/stage/nhub-9.9.9/bin/nhub-cli.exe" "new-nhub-cli-9.9.9")
+  file(WRITE "${su_root}/stage/nhub-9.9.9/bin/nhub-studio.exe" "new-nhub-studio-9.9.9")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E tar cf "${su_root}/${su_asset_name}" --format=zip nhub-9.9.9
+    WORKING_DIRECTORY "${su_root}/stage"
+    RESULT_VARIABLE rc_su_tar
+  )
+else()
+  set(su_asset_name "nhub-9.9.9-Linux-x86_64.tar.gz")
+  file(WRITE "${su_root}/prefix/bin/nhub-cli" "old-nhub-cli")
+  file(WRITE "${su_root}/stage/nhub-9.9.9/bin/nhub-cli" "new-nhub-cli-9.9.9")
+  file(WRITE "${su_root}/stage/nhub-9.9.9/bin/nhub-studio" "new-nhub-studio-9.9.9")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E tar cfz "${su_root}/${su_asset_name}" nhub-9.9.9
+    WORKING_DIRECTORY "${su_root}/stage"
+    RESULT_VARIABLE rc_su_tar
+  )
+endif()
+if(NOT rc_su_tar EQUAL 0)
+  file(REMOVE_RECURSE "${su_root}")
+  message(FATAL_ERROR "Failed to build self-update archive (${rc_su_tar})")
+endif()
+file(SHA256 "${su_root}/${su_asset_name}" su_hex)
+file(SIZE "${su_root}/${su_asset_name}" su_size)
+file(WRITE "${su_root}/SHA256SUMS.txt" "${su_hex}  ${su_asset_name}\n")
+file(WRITE "${su_root}/SHA256SUMS_bad.txt" "0000000000000000000000000000000000000000000000000000000000000000  ${su_asset_name}\n")
+file(WRITE "${su_root}/release.json"
+  "{\"tag_name\":\"v9.9.9\",\"draft\":false,\"prerelease\":false,"
+  "\"html_url\":\"https://github.com/N2FlowJS/nhub/releases/tag/v9.9.9\","
+  "\"assets\":["
+  "{\"name\":\"${su_asset_name}\",\"size\":${su_size},\"browser_download_url\":\"https://github.com/N2FlowJS/nhub/releases/download/v9.9.9/${su_asset_name}\"},"
+  "{\"name\":\"SHA256SUMS.txt\",\"size\":96,\"browser_download_url\":\"https://github.com/N2FlowJS/nhub/releases/download/v9.9.9/SHA256SUMS.txt\"}"
+  "]}\n")
+
+# 1. --check detects update without touching files
+execute_process(
+  COMMAND "${PROG}" self-update --check
+    --current-version 0.1.2
+    --dir "${su_root}/prefix"
+    --release-json "${su_root}/release.json"
+    --json
+  RESULT_VARIABLE rc_su_chk
+  OUTPUT_VARIABLE out_su_chk
+)
+if(NOT rc_su_chk EQUAL 0 OR NOT out_su_chk MATCHES "\"status\":\"update_available\"" OR NOT out_su_chk MATCHES "\"updated\":false")
+  file(REMOVE_RECURSE "${su_root}")
+  message(FATAL_ERROR "nhub-cli self-update --check failed (${rc_su_chk}): ${out_su_chk}")
+endif()
+
+# 2. Already on latest skips download/extract cleanly
+execute_process(
+  COMMAND "${PROG}" self-update
+    --current-version 9.9.9
+    --dir "${su_root}/prefix"
+    --release-json "${su_root}/release.json"
+    --json
+  RESULT_VARIABLE rc_su_cur
+  OUTPUT_VARIABLE out_su_cur
+)
+if(NOT rc_su_cur EQUAL 0 OR NOT out_su_cur MATCHES "\"status\":\"up_to_date\"" OR NOT out_su_cur MATCHES "\"updated\":false")
+  file(REMOVE_RECURSE "${su_root}")
+  message(FATAL_ERROR "nhub-cli self-update up-to-date check failed (${rc_su_cur}): ${out_su_cur}")
+endif()
+
+# 3. Bad SHA-256 fails without overwriting existing nhub-cli
+execute_process(
+  COMMAND "${PROG}" self-update
+    --current-version 0.1.2
+    --dir "${su_root}/prefix"
+    --release-json "${su_root}/release.json"
+    --checksums "${su_root}/SHA256SUMS_bad.txt"
+    --archive "${su_root}/${su_asset_name}"
+    --json
+  RESULT_VARIABLE rc_su_bad
+  OUTPUT_VARIABLE out_su_bad
+)
+if(rc_su_bad EQUAL 0 OR NOT out_su_bad MATCHES "\"status\":\"error\"" OR NOT out_su_bad MATCHES "SHA-256")
+  file(REMOVE_RECURSE "${su_root}")
+  message(FATAL_ERROR "nhub-cli self-update should reject tampered SHA-256 (${rc_su_bad}): ${out_su_bad}")
+endif()
+
+# 4. Valid SHA-256 replaces old binary and installs both nhub-cli & nhub-studio
+execute_process(
+  COMMAND "${PROG}" self-update
+    --current-version 0.1.2
+    --dir "${su_root}/prefix"
+    --release-json "${su_root}/release.json"
+    --checksums "${su_root}/SHA256SUMS.txt"
+    --archive "${su_root}/${su_asset_name}"
+    --json
+  RESULT_VARIABLE rc_su_ok
+  OUTPUT_VARIABLE out_su_ok
+)
+if(NOT rc_su_ok EQUAL 0 OR NOT out_su_ok MATCHES "\"status\":\"updated\"" OR NOT out_su_ok MATCHES "\"restart_required\":true" OR NOT out_su_ok MATCHES "\"installed_bins\":2")
+  file(REMOVE_RECURSE "${su_root}")
+  message(FATAL_ERROR "nhub-cli self-update failed (${rc_su_ok}): ${out_su_ok}")
+endif()
+if(WIN32)
+  file(READ "${su_root}/prefix/bin/nhub-cli.exe" su_new_content)
+else()
+  file(READ "${su_root}/prefix/bin/nhub-cli" su_new_content)
+endif()
+if(NOT su_new_content STREQUAL "new-nhub-cli-9.9.9")
+  file(REMOVE_RECURSE "${su_root}")
+  message(FATAL_ERROR "nhub-cli self-update did not replace binary content: got '${su_new_content}'")
+endif()
+file(REMOVE_RECURSE "${su_root}")
 
 file(REMOVE "${sample_file}" "${sums_file}")

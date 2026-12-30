@@ -43,6 +43,8 @@ static void print_usage(void) {
   printf("                                             Dry-run release metadata + SHA-256 verification\n");
   printf("  nhub-cli install <app-id> [--tag <ver>] [--dir <prefix>] [--registry <apps.json>] [--json]\n");
   printf("                                             Download, SHA-256 verify & install app from GitHub Releases\n");
+  printf("  nhub-cli self-update [--check] [--force] [--tag <ver>] [--dir <prefix>] [--json]\n");
+  printf("                                             Check & update nhub itself from GitHub Releases (SHA-256 verified)\n");
   printf("  nhub-cli --version                         Print version\n");
 }
 
@@ -1127,6 +1129,115 @@ int main(int argc, char **argv) {
              (unsigned long long)res.target_bins);
     } else {
       fprintf(stderr, "Install failed for %s: %s\n", app.id, res.error[0] ? res.error : "unknown error");
+    }
+    return ok ? 0 : 1;
+  }
+
+  if (argc >= 2 && strcmp(argv[1], "self-update") == 0) {
+    nhub_self_update_opts_t sopts;
+    memset(&sopts, 0, sizeof(sopts));
+#ifdef _WIN32
+    sopts.is_windows = true;
+#else
+    sopts.is_windows = false;
+#endif
+    bool json_mode = false;
+    for (int i = 2; i < argc; i++) {
+      const char *a = argv[i];
+      if (strcmp(a, "--json") == 0) {
+        json_mode = true;
+      } else if (strcmp(a, "--check") == 0) {
+        sopts.check_only = true;
+      } else if (strcmp(a, "--force") == 0) {
+        sopts.force = true;
+      } else if (strcmp(a, "--tag") == 0) {
+        if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+          fprintf(stderr, "Missing or empty value for --tag\n");
+          return 1;
+        }
+        sopts.tag = argv[++i];
+      } else if (strcmp(a, "--dir") == 0) {
+        if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+          fprintf(stderr, "Missing or empty value for --dir\n");
+          return 1;
+        }
+        sopts.install_dir = argv[++i];
+      } else if (strcmp(a, "--current-version") == 0) {
+        if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+          fprintf(stderr, "Missing or empty value for --current-version\n");
+          return 1;
+        }
+        sopts.current_version = argv[++i];
+      } else if (strcmp(a, "--release-json") == 0) {
+        if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+          fprintf(stderr, "Missing or empty value for --release-json\n");
+          return 1;
+        }
+        sopts.local_release_json = argv[++i];
+      } else if (strcmp(a, "--checksums") == 0) {
+        if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+          fprintf(stderr, "Missing or empty value for --checksums\n");
+          return 1;
+        }
+        sopts.local_checksums = argv[++i];
+      } else if (strcmp(a, "--archive") == 0) {
+        if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+          fprintf(stderr, "Missing or empty value for --archive\n");
+          return 1;
+        }
+        sopts.local_archive = argv[++i];
+      } else {
+        fprintf(stderr, "Unknown option or argument: %s\n", a);
+        return 1;
+      }
+    }
+
+    nhub_self_update_result_t res;
+    bool ok = nhub_self_update(&sopts, &res);
+    const char *st_str = !ok ? "error"
+                             : (res.updated ? "updated"
+                                            : (res.update_available ? "update_available" : "up_to_date"));
+    if (json_mode) {
+      fputs("{\"current\":", stdout);
+      json_escape_print(res.current_version);
+      fputs(",\"latest\":", stdout);
+      json_escape_print(res.latest_tag);
+      printf(",\"update_available\":%s,\"updated\":%s,\"restart_required\":%s,\"asset\":",
+             res.update_available ? "true" : "false",
+             res.updated ? "true" : "false",
+             res.restart_required ? "true" : "false");
+      json_escape_print(res.asset_name);
+      fputs(",\"sha256\":", stdout);
+      json_escape_print(res.sha256);
+      fputs(",\"install_dir\":", stdout);
+      json_escape_print(res.install_dir);
+      fputs(",\"bin_dir\":", stdout);
+      json_escape_print(res.bin_dir);
+      printf(",\"installed_bins\":%llu,\"target_bins\":%llu,\"status\":",
+             (unsigned long long)res.installed_bins,
+             (unsigned long long)res.target_bins);
+      json_escape_print(st_str);
+      fputs(",\"error\":", stdout);
+      json_escape_print(res.error);
+      fputs("}\n", stdout);
+    } else if (ok) {
+      printf("status=%s\ncurrent=%s\nlatest=%s\nupdate_available=%s\nupdated=%s\nrestart_required=%s\ninstall_dir=%s\n",
+             st_str,
+             res.current_version,
+             res.latest_tag,
+             res.update_available ? "true" : "false",
+             res.updated ? "true" : "false",
+             res.restart_required ? "true" : "false",
+             res.install_dir);
+      if (res.updated) {
+        printf("asset=%s\nsha256=%s\ninstalled_bins=%llu/%llu\n",
+               res.asset_name,
+               res.sha256,
+               (unsigned long long)res.installed_bins,
+               (unsigned long long)res.target_bins);
+      }
+    } else {
+      fprintf(stderr, "Self-update failed: %s\n", res.error[0] ? res.error : "unknown error");
     }
     return ok ? 0 : 1;
   }

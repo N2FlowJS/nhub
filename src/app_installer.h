@@ -54,6 +54,34 @@ typedef struct nhub_install_result {
   char error[256];
 } nhub_install_result_t;
 
+typedef struct nhub_self_update_opts {
+  const char *tag;                /* optional release tag (NULL => latest) */
+  const char *install_dir;        /* optional install prefix (NULL => auto-detected prefix) */
+  const char *current_version;    /* optional override for current semver (NULL => NHUB_VERSION_STR) */
+  bool check_only;                /* true => only check latest version without installing */
+  bool force;                     /* true => reinstall even if already up to date */
+  const char *local_release_json; /* optional local release.json (offline/test mode) */
+  const char *local_checksums;    /* optional local SHA256SUMS.txt (offline/test mode) */
+  const char *local_archive;      /* optional local archive file (offline/test mode) */
+  bool is_windows;                /* target OS selection (defaults to host OS) */
+} nhub_self_update_opts_t;
+
+typedef struct nhub_self_update_result {
+  bool ok;
+  bool update_available;
+  bool updated;
+  bool restart_required;
+  char current_version[65];
+  char latest_tag[65];
+  char asset_name[129];
+  char sha256[65];
+  char install_dir[1024];
+  char bin_dir[1100];
+  size_t installed_bins;
+  size_t target_bins;
+  char error[256];
+} nhub_self_update_result_t;
+
 static inline bool nhub_inst_ends_with_ci(const char *s, const char *suffix) {
   if (!s || !suffix) return false;
   size_t slen = strlen(s);
@@ -374,6 +402,118 @@ static inline bool nhub_inst_extract_archive(const char *archive_path, const cha
   }
 }
 
+static inline bool nhub_inst_rename_replace(const char *src, const char *dst) {
+  if (!src || !dst) return false;
+#ifdef _WIN32
+  return MoveFileExA(src, dst, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+  return rename(src, dst) == 0;
+#endif
+}
+
+static inline void nhub_inst_cleanup_old_bins(
+    const nhub_registry_app_t *app,
+    const char *bin_dir,
+    bool is_win) {
+  if (!app || !bin_dir || bin_dir[0] == '\0') return;
+  size_t n = is_win ? app->windows_bin_count : app->linux_bin_count;
+  for (size_t i = 0U; i < n; i++) {
+    const char *bname = is_win ? app->windows_bins[i] : app->linux_bins[i];
+    char bpath[1200];
+    char old_path[1216];
+    if (nhub_probe_join_path(bin_dir, bname, bpath, sizeof(bpath)) &&
+        snprintf(old_path, sizeof(old_path), "%s.old", bpath) > 0) {
+      (void)remove(old_path);
+    }
+  }
+}
+
+static inline void nhub_inst_backup_running_bins(
+    const nhub_registry_app_t *app,
+    const char *bin_dir,
+    bool is_win,
+    bool backed_up[NHUB_MAX_BINARIES]) {
+  if (!backed_up) return;
+  for (size_t i = 0U; i < NHUB_MAX_BINARIES; i++) backed_up[i] = false;
+  if (!app || !bin_dir || bin_dir[0] == '\0') return;
+  size_t n = is_win ? app->windows_bin_count : app->linux_bin_count;
+  if (n > NHUB_MAX_BINARIES) n = NHUB_MAX_BINARIES;
+  for (size_t i = 0U; i < n; i++) {
+    const char *bname = is_win ? app->windows_bins[i] : app->linux_bins[i];
+    char bpath[1200];
+    char old_path[1216];
+    if (nhub_probe_join_path(bin_dir, bname, bpath, sizeof(bpath)) &&
+        nhub_probe_is_regular_file(bpath) &&
+        snprintf(old_path, sizeof(old_path), "%s.old", bpath) > 0) {
+      (void)remove(old_path);
+      if (nhub_inst_rename_replace(bpath, old_path)) {
+        backed_up[i] = true;
+      }
+    }
+  }
+}
+
+static inline void nhub_inst_restore_backup_bins(
+    const nhub_registry_app_t *app,
+    const char *bin_dir,
+    bool is_win,
+    const bool backed_up[NHUB_MAX_BINARIES]) {
+  if (!app || !bin_dir || !backed_up) return;
+  size_t n = is_win ? app->windows_bin_count : app->linux_bin_count;
+  if (n > NHUB_MAX_BINARIES) n = NHUB_MAX_BINARIES;
+  for (size_t i = 0U; i < n; i++) {
+    if (!backed_up[i]) continue;
+    const char *bname = is_win ? app->windows_bins[i] : app->linux_bins[i];
+    char bpath[1200];
+    char old_path[1216];
+    if (nhub_probe_join_path(bin_dir, bname, bpath, sizeof(bpath)) &&
+        snprintf(old_path, sizeof(old_path), "%s.old", bpath) > 0) {
+      (void)nhub_inst_rename_replace(old_path, bpath);
+    }
+  }
+}
+
+static inline void nhub_self_app_entry(nhub_registry_app_t *out) {
+  if (!out) return;
+  memset(out, 0, sizeof(*out));
+  snprintf(out->id, sizeof(out->id), "nhub");
+  snprintf(out->repo, sizeof(out->repo), "N2FlowJS/nhub");
+  snprintf(out->description, sizeof(out->description), "N2FlowJS Central Hub, Updater & Launcher");
+  out->default_port = 0U;
+  out->linux_bin_count = 2U;
+  snprintf(out->linux_bins[0], sizeof(out->linux_bins[0]), "nhub-cli");
+  snprintf(out->linux_bins[1], sizeof(out->linux_bins[1]), "nhub-studio");
+  out->windows_bin_count = 2U;
+  snprintf(out->windows_bins[0], sizeof(out->windows_bins[0]), "nhub-cli.exe");
+  snprintf(out->windows_bins[1], sizeof(out->windows_bins[1]), "nhub-studio.exe");
+}
+
+static inline bool nhub_self_default_install_dir(char *out, size_t cap) {
+  if (!out || cap == 0U) return false;
+  char exe_dir[1024];
+  if (nhub_probe_executable_dir(exe_dir, sizeof(exe_dir))) {
+    size_t len = strlen(exe_dir);
+    while (len > 1U && (exe_dir[len - 1U] == '/' || exe_dir[len - 1U] == '\\')) {
+      exe_dir[--len] = '\0';
+    }
+    if (len > 4U &&
+        (exe_dir[len - 4U] == '/' || exe_dir[len - 4U] == '\\') &&
+        nhub_inst_ends_with_ci(exe_dir + len - 3U, "bin")) {
+      exe_dir[len - 4U] = '\0';
+#ifdef _WIN32
+      int n = snprintf(out, cap, "%s", exe_dir);
+      if (n > 0 && (size_t)n < cap) return true;
+#else
+      if (exe_dir[0] != '\0' && access(exe_dir, W_OK) == 0) {
+        int n = snprintf(out, cap, "%s", exe_dir);
+        if (n > 0 && (size_t)n < cap) return true;
+      }
+#endif
+    }
+  }
+  return nhub_install_default_prefix("nhub", out, cap);
+}
+
 static inline bool nhub_install_app_from_release(
     const nhub_registry_app_t *app,
     const nhub_install_opts_t *opts,
@@ -560,11 +700,14 @@ static inline bool nhub_install_app_from_release(
   }
   snprintf(out->sha256, sizeof(out->sha256), "%s", actual_hex);
 
-  /* 4. Extract verified archive into per-user install prefix */
+  /* 4. Extract verified archive into per-user install prefix (safely staging running bins as .old) */
   if (!nhub_inst_mkdir_p(out->install_dir)) {
     snprintf(out->error, sizeof(out->error), "failed to create install directory: %.180s", out->install_dir);
     return false;
   }
+
+  bool backed_up[NHUB_MAX_BINARIES];
+  nhub_inst_backup_running_bins(app, out->bin_dir, is_win, backed_up);
 
   const bool prefer_strip = !nhub_inst_ends_with_ci(out->asset_name, ".zip");
   bool extracted = nhub_inst_extract_archive(archive_path, out->install_dir, prefer_strip);
@@ -574,12 +717,147 @@ static inline bool nhub_install_app_from_release(
   }
   if (archive_downloaded) (void)remove(archive_path);
   if (!extracted) {
+    nhub_inst_restore_backup_bins(app, out->bin_dir, is_win, backed_up);
     snprintf(out->error, sizeof(out->error), "failed to extract %s via tar", out->asset_name);
     return false;
   }
 
+  /* Clean up .old backups where OS permits (succeeds immediately on POSIX; on Windows locked running .exe cleans on next run) */
+  nhub_inst_cleanup_old_bins(app, out->bin_dir, is_win);
+
   out->installed_bins = nhub_count_installed_bins(app, out->bin_dir, is_win);
   out->ok = true;
+  return true;
+}
+
+static inline bool nhub_self_update(
+    const nhub_self_update_opts_t *opts,
+    nhub_self_update_result_t *out) {
+  if (!out) return false;
+  memset(out, 0, sizeof(*out));
+
+  nhub_registry_app_t self_app;
+  nhub_self_app_entry(&self_app);
+
+  const bool is_win = opts ? opts->is_windows
+#ifdef _WIN32
+                           : true;
+#else
+                           : false;
+#endif
+  const char *cur_ver = (opts && opts->current_version && opts->current_version[0] != '\0')
+                            ? opts->current_version
+                            : NHUB_VERSION_STR;
+  const char *tag = (opts && opts->tag && opts->tag[0] != '\0') ? opts->tag : NULL;
+  if (tag && !nhub_valid_tag(tag)) {
+    snprintf(out->error, sizeof(out->error), "invalid release tag");
+    return false;
+  }
+
+  snprintf(out->current_version, sizeof(out->current_version), "%s", cur_ver);
+  out->target_bins = is_win ? self_app.windows_bin_count : self_app.linux_bin_count;
+
+  if (opts && opts->install_dir && opts->install_dir[0] != '\0') {
+    snprintf(out->install_dir, sizeof(out->install_dir), "%s", opts->install_dir);
+  } else if (!nhub_self_default_install_dir(out->install_dir, sizeof(out->install_dir))) {
+    snprintf(out->error, sizeof(out->error), "cannot resolve nhub install prefix");
+    return false;
+  }
+  if (!nhub_probe_join_path(out->install_dir, "bin", out->bin_dir, sizeof(out->bin_dir))) {
+    snprintf(out->error, sizeof(out->error), "install path too long");
+    return false;
+  }
+
+  /* Sweep any leftover .old binaries from a previous Windows self-update */
+  nhub_inst_cleanup_old_bins(&self_app, out->bin_dir, is_win);
+
+  char rel_path[1100];
+  bool rel_downloaded = false;
+  if (opts && opts->local_release_json && opts->local_release_json[0] != '\0') {
+    snprintf(rel_path, sizeof(rel_path), "%s", opts->local_release_json);
+  } else {
+    char dl_dir[1024];
+    if (!nhub_install_download_dir("nhub", dl_dir, sizeof(dl_dir)) || !nhub_inst_mkdir_p(dl_dir)) {
+      snprintf(out->error, sizeof(out->error), "cannot create download directory");
+      return false;
+    }
+    char api_url[512];
+    if (!nhub_build_api_release_url(self_app.repo, tag, api_url, sizeof(api_url))) {
+      snprintf(out->error, sizeof(out->error), "cannot build GitHub Releases API URL");
+      return false;
+    }
+    if (!nhub_probe_join_path(dl_dir, "self-release.json", rel_path, sizeof(rel_path))) {
+      snprintf(out->error, sizeof(out->error), "download path too long");
+      return false;
+    }
+    if (!nhub_inst_download_url(api_url, rel_path, true)) {
+      snprintf(out->error, sizeof(out->error), "failed to fetch N2FlowJS/nhub release metadata (check network/curl)");
+      return false;
+    }
+    rel_downloaded = true;
+  }
+
+  char *rel_json = nhub_inst_read_text_file(rel_path, 1024U * 1024U);
+  if (!rel_json) {
+    if (rel_downloaded) (void)remove(rel_path);
+    snprintf(out->error, sizeof(out->error), "failed to read release metadata JSON");
+    return false;
+  }
+
+  nhub_release_assets_info_t rinfo;
+  memset(&rinfo, 0, sizeof(rinfo));
+  bool parsed = nhub_parse_release_assets(rel_json, &rinfo);
+  free(rel_json);
+  if (!parsed || rinfo.tag_name[0] == '\0') {
+    nhub_release_assets_free(&rinfo);
+    if (rel_downloaded) (void)remove(rel_path);
+    snprintf(out->error, sizeof(out->error), "invalid N2FlowJS/nhub release metadata");
+    return false;
+  }
+  snprintf(out->latest_tag, sizeof(out->latest_tag), "%s", rinfo.tag_name);
+  nhub_release_assets_free(&rinfo);
+
+  out->update_available = nhub_is_update_available(cur_ver, out->latest_tag);
+  if (opts && opts->check_only) {
+    if (rel_downloaded) (void)remove(rel_path);
+    out->installed_bins = nhub_count_installed_bins(&self_app, out->bin_dir, is_win);
+    out->ok = true;
+    return true;
+  }
+
+  if (!out->update_available && !(opts && opts->force) && !tag) {
+    if (rel_downloaded) (void)remove(rel_path);
+    out->installed_bins = nhub_count_installed_bins(&self_app, out->bin_dir, is_win);
+    out->ok = true;
+    out->updated = false;
+    return true;
+  }
+
+  nhub_install_opts_t iopts;
+  memset(&iopts, 0, sizeof(iopts));
+  iopts.tag = tag;
+  iopts.install_dir = out->install_dir;
+  iopts.local_release_json = rel_path;
+  iopts.local_checksums = opts ? opts->local_checksums : NULL;
+  iopts.local_archive = opts ? opts->local_archive : NULL;
+  iopts.is_windows = is_win;
+
+  nhub_install_result_t ires;
+  bool ok = nhub_install_app_from_release(&self_app, &iopts, &ires);
+  if (rel_downloaded) (void)remove(rel_path);
+
+  snprintf(out->asset_name, sizeof(out->asset_name), "%s", ires.asset_name);
+  snprintf(out->sha256, sizeof(out->sha256), "%s", ires.sha256);
+  out->installed_bins = ires.installed_bins;
+  out->target_bins = ires.target_bins;
+  if (!ok) {
+    snprintf(out->error, sizeof(out->error), "%s", ires.error[0] ? ires.error : "self-update failed");
+    return false;
+  }
+
+  out->ok = true;
+  out->updated = true;
+  out->restart_required = true;
   return true;
 }
 

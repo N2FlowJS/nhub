@@ -640,6 +640,19 @@ static int test_app_installer_helpers(void) {
   nhub_install_result_t bad_res;
   CHECK(!nhub_install_app_from_release(NULL, NULL, &bad_res));
   CHECK(!bad_res.ok && bad_res.error[0] != '\0');
+
+  nhub_registry_app_t self_app;
+  nhub_self_app_entry(&self_app);
+  CHECK(strcmp(self_app.id, "nhub") == 0);
+  CHECK(strcmp(self_app.repo, "N2FlowJS/nhub") == 0);
+  CHECK(self_app.linux_bin_count == 2U && self_app.windows_bin_count == 2U);
+
+  nhub_self_update_opts_t bad_sopts;
+  memset(&bad_sopts, 0, sizeof(bad_sopts));
+  bad_sopts.tag = "../evil";
+  nhub_self_update_result_t sres;
+  CHECK(!nhub_self_update(&bad_sopts, &sres));
+  CHECK(!sres.ok && sres.error[0] != '\0');
   return 0;
 }
 
