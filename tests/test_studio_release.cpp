@@ -548,6 +548,26 @@ int main() {
     const auto dot_paused = summarize_hub_status_dot(false, 1U, 2U);
     CHECK(dot_paused.label == "Probe Paused (1/2)");
     CHECK(std::strcmp(dot_paused.tone, "warn") == 0);
+
+    const auto busy_app = format_install_busy_copy("nbase", false);
+    CHECK(busy_app.target == "nbase");
+    CHECK(busy_app.badge_label == "Installing nbase...");
+    CHECK(busy_app.status_banner == "Downloading & verifying nbase from GitHub Releases...");
+
+    const auto busy_empty = format_install_busy_copy("", false);
+    CHECK(busy_empty.target == "app");
+    CHECK(busy_empty.badge_label == "Installing app...");
+
+    const auto busy_hub = format_install_busy_copy("ignored", true);
+    CHECK(busy_hub.target == "nhub");
+    CHECK(busy_hub.badge_label == "Updating Hub...");
+    CHECK(busy_hub.status_banner ==
+          "Checking & verifying N2FlowJS/nhub GitHub Release (SHA-256)...");
+
+    CHECK(is_app_install_busy(true, false, "nbase", "nbase"));
+    CHECK(!is_app_install_busy(true, false, "nbase", "nflow"));
+    CHECK(!is_app_install_busy(true, true, "nhub", "nbase"));
+    CHECK(!is_app_install_busy(false, false, "nbase", "nbase"));
   }
 
   std::remove(valid_reg.c_str());

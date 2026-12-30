@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Shared `nui` Skeleton Loading Placeholders During Async App Install & Self-Update in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
+  - Added `InstallBusyCopy`, `format_install_busy_copy()`, and `is_app_install_busy()` helpers in `apps/studio_release.hpp` (tested in `nhub_studio_release_suite`) plus `busy_target` / `busy_self_update` state tracking in `WinState` and `GtkHubState`.
+  - Rendered `nui::gtk3::make_skeleton_line()` / `nui::gtk3::make_skeleton_card()` (Linux GTK3) and `nui::win32::draw_skeleton_lines()` (Windows Win32) placeholders with warning tone status indicators whenever an async app install/update or `Update Hub` self-update is in progress.
+
 - **AV-Safe `nhub` Self-Update (`nhub-cli self-update` & `nhub-studio` `Update Hub`, `src/app_installer.h`, `apps/nhub_cli.c`, `apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/`)**:
   - Added `nhub_self_app_entry()`, `nhub_self_default_install_dir()`, `.old` running-binary staging & automatic rollback (`nhub_inst_backup_running_bins()` / `nhub_inst_restore_backup_bins()` / `nhub_inst_cleanup_old_bins()` — allowing live `.exe` replacement on Windows and preventing `ETXTBSY` on Linux without `%TEMP%` silent installers), and `nhub_self_update()` comparing `NHUB_VERSION_STR` against `N2FlowJS/nhub` GitHub Releases with exact size + SHA-256 verification.
   - Added `nhub-cli self-update [--check] [--force] [--tag <ver>] [--dir <prefix>] [--json]` (plus offline test flags) and an async **`Update Hub`** header button across both Linux GTK3 and Windows Win32 (`1040px` default width) `nhub-studio` using shared `format_self_update_status()`.

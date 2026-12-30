@@ -861,6 +861,36 @@ inline const char *app_install_button_label(size_t installed_bins, size_t target
   return (target_bins > 0U && installed_bins >= target_bins) ? "Update" : "Install";
 }
 
+struct InstallBusyCopy {
+  std::string target;
+  std::string badge_label;
+  std::string status_banner;
+};
+
+inline InstallBusyCopy format_install_busy_copy(
+    const std::string &target,
+    bool is_self_update) {
+  InstallBusyCopy out;
+  if (is_self_update) {
+    out.target = "nhub";
+    out.badge_label = "Updating Hub...";
+    out.status_banner = "Checking & verifying N2FlowJS/nhub GitHub Release (SHA-256)...";
+    return out;
+  }
+  out.target = target.empty() ? std::string("app") : target;
+  out.badge_label = "Installing " + out.target + "...";
+  out.status_banner = "Downloading & verifying " + out.target + " from GitHub Releases...";
+  return out;
+}
+
+inline bool is_app_install_busy(
+    bool install_busy,
+    bool is_self_update,
+    const std::string &busy_target,
+    const std::string &app_id) {
+  return install_busy && !is_self_update && !app_id.empty() && busy_target == app_id;
+}
+
 inline std::string format_app_install_status(
     const std::string &app_id,
     bool ok,
