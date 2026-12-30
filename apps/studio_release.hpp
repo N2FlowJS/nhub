@@ -1019,6 +1019,16 @@ inline std::string format_app_search_status(
   return msg;
 }
 
+inline std::string format_live_probe_status(bool enabled) {
+  return enabled
+             ? std::string("Live localhost port probe enabled (3s interval).")
+             : std::string("Live localhost port probe paused (click Reload for manual scan).");
+}
+
+inline const char *live_probe_status_tone(bool enabled) {
+  return enabled ? "ok" : "warn";
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */

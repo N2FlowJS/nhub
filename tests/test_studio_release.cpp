@@ -505,6 +505,12 @@ int main() {
     CHECK(filtered.all == 1U);
     CHECK(filtered.installed == 1U);
     CHECK(filtered.running == 0U);
+
+    CHECK(format_live_probe_status(true) == "Live localhost port probe enabled (3s interval).");
+    CHECK(format_live_probe_status(false) ==
+          "Live localhost port probe paused (click Reload for manual scan).");
+    CHECK(std::strcmp(live_probe_status_tone(true), "ok") == 0);
+    CHECK(std::strcmp(live_probe_status_tone(false), "warn") == 0);
   }
 
   std::remove(valid_reg.c_str());

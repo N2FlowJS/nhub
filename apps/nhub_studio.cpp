@@ -668,6 +668,7 @@ constexpr int ID_EDT_SEARCH = 112;
 constexpr int ID_BTN_LOAD_REGISTRY = 113;
 constexpr int ID_BTN_ASSET_PREV = 114;
 constexpr int ID_BTN_ASSET_NEXT = 115;
+constexpr int ID_BTN_LIVE_PROBE_SWITCH = 116;
 constexpr int ID_BTN_BASE = 200;
 constexpr int ID_BTN_LAUNCH_BASE = 300;
 constexpr int ID_BTN_DAEMON_BASE = 450;
@@ -676,6 +677,7 @@ constexpr UINT_PTR ID_TIMER_QUICK_PROBE = 402;
 
 struct WinState {
   bool dark = false;
+  bool live_probe_enabled = true;
   HubCliOptions opts;
   HubSnapshot snap;
   ReleaseViewState release;
@@ -688,6 +690,7 @@ struct WinState {
   std::string status_tone = "neutral";
   HWND edt_search = nullptr;
   HWND cmb_app_filter = nullptr;
+  HWND btn_live_probe = nullptr;
   HWND btn_release_json = nullptr;
   HWND btn_checksums = nullptr;
   HWND btn_verify = nullptr;
@@ -807,6 +810,12 @@ void layout_win_controls(HWND hwnd) {
   }
   if (g_win.cmb_app_filter) {
     MoveWindow(g_win.cmb_app_filter, (w > 200) ? (w - 178) : 28, 154, 148, 120, TRUE);
+  }
+  if (g_win.btn_live_probe) {
+    const int sw_x = 404;
+    const int sw_show = (w >= 640) ? SW_SHOW : SW_HIDE;
+    ShowWindow(g_win.btn_live_probe, sw_show);
+    MoveWindow(g_win.btn_live_probe, sw_x, 189, 156, 24, TRUE);
   }
   int y = 224;
   int visible_count = 0;
@@ -1056,12 +1065,13 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
       nui::win32::draw_chip(hdc, chip_rc[ci], wlbl.c_str(), ci == active_ci, g_win.theme, wcnt.c_str());
     }
     const size_t vis = count_visible_apps(g_win.snap, g_win.app_filter, g_win.search_query);
-    if (w - 20 > chip_rc[2].right + 12) {
+    const int summary_left = (w >= 640) ? 568 : (chip_rc[2].right + 12);
+    if (w - 20 > summary_left) {
       std::string match_str =
           std::to_string(vis) + " / " + std::to_string(g_win.snap.apps.size()) + " apps";
       SelectObject(hdc, g_win.theme.font_ui);
       SetTextColor(hdc, p.text_muted);
-      RECT mrc = {chip_rc[2].right + 12, 188, w - 20, 214};
+      RECT mrc = {summary_left, 188, w - 20, 214};
       DrawTextA(hdc, match_str.c_str(), -1, &mrc, DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
     }
   }
@@ -1311,6 +1321,8 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SendMessageW(g_win.cmb_app_filter, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Running Only"));
         SendMessageW(g_win.cmb_app_filter, CB_SETCURSEL, 0, 0);
       }
+      g_win.btn_live_probe = make_win_button(
+          hwnd, L"Live Probe (3s)", ID_BTN_LIVE_PROBE_SWITCH, 404, 189, 156, 24);
       rebuild_release_buttons(hwnd);
       layout_win_controls(hwnd);
       SetTimer(hwnd, ID_TIMER_REFRESH, 3000, nullptr);
@@ -1320,7 +1332,8 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == ID_TIMER_QUICK_PROBE) {
         KillTimer(hwnd, ID_TIMER_QUICK_PROBE);
       }
-      if ((wp == ID_TIMER_REFRESH || wp == ID_TIMER_QUICK_PROBE) && refresh_hub_ports(&g_win.snap)) {
+      if ((wp == ID_TIMER_QUICK_PROBE || (wp == ID_TIMER_REFRESH && g_win.live_probe_enabled)) &&
+          refresh_hub_ports(&g_win.snap)) {
         rebuild_release_buttons(hwnd);
         layout_win_controls(hwnd);
         InvalidateRect(hwnd, nullptr, TRUE);
@@ -1350,6 +1363,22 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (id == ID_CMB_APP_FILTER && HIWORD(wp) == CBN_SELCHANGE && g_win.cmb_app_filter) {
         int sel = static_cast<int>(SendMessageW(g_win.cmb_app_filter, CB_GETCURSEL, 0, 0));
         apply_win_app_filter(hwnd, parse_app_filter_index(sel));
+        return 0;
+      }
+      if (id == ID_BTN_LIVE_PROBE_SWITCH) {
+        g_win.live_probe_enabled = !g_win.live_probe_enabled;
+        if (g_win.live_probe_enabled) {
+          SetTimer(hwnd, ID_TIMER_REFRESH, 3000, nullptr);
+          if (refresh_hub_ports(&g_win.snap)) {
+            rebuild_release_buttons(hwnd);
+            layout_win_controls(hwnd);
+          }
+        } else {
+          KillTimer(hwnd, ID_TIMER_REFRESH);
+        }
+        g_win.status_text = format_live_probe_status(g_win.live_probe_enabled);
+        g_win.status_tone = live_probe_status_tone(g_win.live_probe_enabled);
+        InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
       }
       if (id == ID_BTN_LOAD_RELEASE_JSON) {
@@ -1609,6 +1638,13 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DRAWITEM: {
       const DRAWITEMSTRUCT *dis = reinterpret_cast<const DRAWITEMSTRUCT *>(lp);
       if (!dis || dis->CtlType != ODT_BUTTON) break;
+      if (static_cast<int>(dis->CtlID) == ID_BTN_LIVE_PROBE_SWITCH) {
+        FillRect(dis->hDC, &dis->rcItem, g_win.theme.br_bg);
+        nui::win32::draw_switch(
+            dis->hDC, dis->rcItem, L"Live Probe (3s)", g_win.live_probe_enabled,
+            g_win.theme, (dis->itemState & ODS_DISABLED) != 0U);
+        return TRUE;
+      }
       wchar_t wtxt[64] = {0};
       GetWindowTextW(dis->hwndItem, wtxt, static_cast<int>(sizeof(wtxt) / sizeof(wtxt[0])));
       const StudioButtonRole role = classify_win32_button_role(
@@ -1710,6 +1746,7 @@ namespace {
 
 struct GtkHubState {
   bool dark = false;
+  bool live_probe_enabled = true;
   AppFilterMode app_filter = AppFilterMode::ALL;
   std::string search_query;
   HubCliOptions opts;
@@ -1718,6 +1755,7 @@ struct GtkHubState {
   GtkWidget *search_entry = nullptr;
   GtkWidget *filter_combo = nullptr;
   std::vector<GtkWidget *> filter_chips;
+  GtkWidget *live_probe_switch = nullptr;
   GtkWidget *app_match_lbl = nullptr;
   GtkWidget *apps_box = nullptr;
   GtkWidget *kpi_count = nullptr;
@@ -2462,11 +2500,37 @@ void on_reload_registry(GtkButton *, gpointer data) {
 
 gboolean on_refresh_timer(gpointer data) {
   auto *st = static_cast<GtkHubState *>(data);
-  if (st && refresh_hub_ports(&st->snap)) {
+  if (st && st->live_probe_enabled && refresh_hub_ports(&st->snap)) {
     populate_apps(st);
   }
   return G_SOURCE_CONTINUE;
 }
+
+#ifdef NHUB_HAS_NUI
+void on_gtk_live_probe_notify(GObject *obj, GParamSpec *, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st || !obj) return;
+  const bool enabled = gtk_switch_get_active(GTK_SWITCH(obj)) != FALSE;
+  if (enabled == st->live_probe_enabled) return;
+  st->live_probe_enabled = enabled;
+  if (enabled && refresh_hub_ports(&st->snap)) {
+    populate_apps(st);
+  }
+  set_gtk_status(st, format_live_probe_status(enabled), live_probe_status_tone(enabled));
+}
+#else
+void on_gtk_live_probe_toggled(GtkToggleButton *btn, gpointer data) {
+  auto *st = static_cast<GtkHubState *>(data);
+  if (!st || !btn) return;
+  const bool enabled = gtk_toggle_button_get_active(btn) != FALSE;
+  if (enabled == st->live_probe_enabled) return;
+  st->live_probe_enabled = enabled;
+  if (enabled && refresh_hub_ports(&st->snap)) {
+    populate_apps(st);
+  }
+  set_gtk_status(st, format_live_probe_status(enabled), live_probe_status_tone(enabled));
+}
+#endif
 
 }  // namespace
 
@@ -2622,10 +2686,15 @@ int main(int argc, char **argv) {
     static const char *const kChipLabels[3] = {
         app_filter_chip_label(0), app_filter_chip_label(1), app_filter_chip_label(2)};
     st.app_match_lbl = gtk_label_new("0 / 0 apps");
+    GtkWidget *chip_right = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
 #ifdef NHUB_HAS_NUI
     GtkWidget *chip_group = nui::gtk3::make_chip_group(kChipLabels, 3U, 0U, &st.filter_chips);
+    GtkWidget *probe_sw = nui::gtk3::make_switch("Live Probe (3s)", true, &st.live_probe_switch);
+    g_signal_connect(st.live_probe_switch, "notify::active", G_CALLBACK(on_gtk_live_probe_notify), &st);
     gtk_style_context_add_class(gtk_widget_get_style_context(st.app_match_lbl), "nui-muted");
-    GtkWidget *chip_row = nui::gtk3::make_toolbar(chip_group, st.app_match_lbl);
+    gtk_box_pack_start(GTK_BOX(chip_right), probe_sw, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(chip_right), st.app_match_lbl, FALSE, FALSE, 0);
+    GtkWidget *chip_row = nui::gtk3::make_toolbar(chip_group, chip_right);
 #else
     GtkWidget *chip_group = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     st.filter_chips.clear();
@@ -2634,9 +2703,14 @@ int main(int argc, char **argv) {
       gtk_box_pack_start(GTK_BOX(chip_group), chip, FALSE, FALSE, 0);
       st.filter_chips.push_back(chip);
     }
+    st.live_probe_switch = gtk_check_button_new_with_label("Live Probe (3s)");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(st.live_probe_switch), TRUE);
+    g_signal_connect(st.live_probe_switch, "toggled", G_CALLBACK(on_gtk_live_probe_toggled), &st);
+    gtk_box_pack_start(GTK_BOX(chip_right), st.live_probe_switch, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(chip_right), st.app_match_lbl, FALSE, FALSE, 0);
     GtkWidget *chip_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
     gtk_box_pack_start(GTK_BOX(chip_row), chip_group, TRUE, TRUE, 0);
-    gtk_box_pack_end(GTK_BOX(chip_row), st.app_match_lbl, FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(chip_row), chip_right, FALSE, FALSE, 0);
 #endif
     for (size_t ci = 0U; ci < st.filter_chips.size(); ci++) {
       g_signal_connect(st.filter_chips[ci], "clicked", G_CALLBACK(on_gtk_filter_chip_clicked), &st);
