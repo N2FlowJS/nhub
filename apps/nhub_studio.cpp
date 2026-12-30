@@ -1013,9 +1013,12 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
   SetBkMode(hdc, TRANSPARENT);
   HFONT oldf = reinterpret_cast<HFONT>(SelectObject(hdc, g_win.theme.font_ui));
 
-  if (w >= 860) {
-    RECT badge_rc = {w - 596, 22, w - 520, 48};
-    nui::win32::draw_badge(hdc, badge_rc, L"READY", g_win.theme.font_bold, p, true);
+  if (w >= 930) {
+    const HubStatusDotCopy hs = summarize_hub_status_dot(
+        g_win.live_probe_enabled, g_win.snap.total_running, g_win.snap.apps.size());
+    RECT dot_rc = {w - 644, 22, w - 520, 48};
+    const std::wstring wdot = utf8_to_wide(hs.label);
+    nui::win32::draw_status_dot(hdc, dot_rc, wdot.c_str(), nui_tone_from_name(hs.tone), g_win.theme);
   }
 
   /* 4-card KPI row matching GTK3 Studio */
@@ -1751,6 +1754,7 @@ struct GtkHubState {
   std::string search_query;
   HubCliOptions opts;
   GtkWidget *window = nullptr;
+  GtkWidget *header_dot_slot = nullptr;
   GtkWidget *theme_btn = nullptr;
   GtkWidget *search_entry = nullptr;
   GtkWidget *filter_combo = nullptr;
@@ -1809,6 +1813,21 @@ void set_gtk_status(GtkHubState *st, const std::string &msg, const char *tone = 
 #endif
   gtk_box_pack_start(GTK_BOX(st->status_toast_slot), toast, TRUE, TRUE, 0);
   gtk_widget_show_all(st->status_toast_slot);
+}
+
+void update_gtk_header_dot(GtkHubState *st) {
+  if (!st || !st->header_dot_slot) return;
+  clear_gtk_container(st->header_dot_slot);
+  const HubStatusDotCopy hs = summarize_hub_status_dot(
+      st->live_probe_enabled, st->snap.total_running, st->snap.apps.size());
+#ifdef NHUB_HAS_NUI
+  GtkWidget *dot = nui::gtk3::make_status_dot(hs.label.c_str(), nui_tone_from_name(hs.tone));
+#else
+  GtkWidget *dot = gtk_label_new(hs.label.c_str());
+#endif
+  gtk_widget_set_valign(dot, GTK_ALIGN_CENTER);
+  gtk_box_pack_start(GTK_BOX(st->header_dot_slot), dot, FALSE, FALSE, 0);
+  gtk_widget_show_all(st->header_dot_slot);
 }
 
 void free_g_string(gpointer data, GClosure *) {
@@ -2134,6 +2153,7 @@ size_t populate_apps(GtkHubState *st) {
     gtk_box_pack_start(GTK_BOX(st->apps_box), empty_box, TRUE, TRUE, 0);
   }
   sync_gtk_app_filter_chips(st, visible_apps);
+  update_gtk_header_dot(st);
   gtk_widget_show_all(st->apps_box);
   return visible_apps;
 }
@@ -2515,6 +2535,8 @@ void on_gtk_live_probe_notify(GObject *obj, GParamSpec *, gpointer data) {
   st->live_probe_enabled = enabled;
   if (enabled && refresh_hub_ports(&st->snap)) {
     populate_apps(st);
+  } else {
+    update_gtk_header_dot(st);
   }
   set_gtk_status(st, format_live_probe_status(enabled), live_probe_status_tone(enabled));
 }
@@ -2527,6 +2549,8 @@ void on_gtk_live_probe_toggled(GtkToggleButton *btn, gpointer data) {
   st->live_probe_enabled = enabled;
   if (enabled && refresh_hub_ports(&st->snap)) {
     populate_apps(st);
+  } else {
+    update_gtk_header_dot(st);
   }
   set_gtk_status(st, format_live_probe_status(enabled), live_probe_status_tone(enabled));
 }
@@ -2578,8 +2602,10 @@ int main(int argc, char **argv) {
 #endif
 
   GtkWidget *right_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  st.header_dot_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_set_valign(st.header_dot_slot, GTK_ALIGN_CENTER);
+  gtk_box_pack_start(GTK_BOX(right_box), st.header_dot_slot, FALSE, FALSE, 4);
 #ifdef NHUB_HAS_NUI
-  gtk_box_pack_start(GTK_BOX(right_box), nui::gtk3::make_badge("READY", true), FALSE, FALSE, 0);
   GtkWidget *rel_btn = nui::gtk3::make_button("Release JSON", NUI_BTN_SECONDARY);
   GtkWidget *sums_btn = nui::gtk3::make_button("Checksums", NUI_BTN_SECONDARY);
   GtkWidget *verify_btn = nui::gtk3::make_button("Verify File", NUI_BTN_SECONDARY);

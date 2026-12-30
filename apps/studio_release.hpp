@@ -1029,6 +1029,34 @@ inline const char *live_probe_status_tone(bool enabled) {
   return enabled ? "ok" : "warn";
 }
 
+struct HubStatusDotCopy {
+  std::string label;
+  const char *tone = "neutral";
+};
+
+inline HubStatusDotCopy summarize_hub_status_dot(
+    bool live_probe_enabled,
+    size_t total_running,
+    size_t total_apps) {
+  HubStatusDotCopy out;
+  if (!live_probe_enabled) {
+    out.label = "Probe Paused (" +
+                std::to_string(static_cast<unsigned long long>(total_running)) + "/" +
+                std::to_string(static_cast<unsigned long long>(total_apps)) + ")";
+    out.tone = "warn";
+    return out;
+  }
+  if (total_apps == 0U) {
+    out.label = "No Apps";
+    out.tone = "neutral";
+    return out;
+  }
+  out.label = std::to_string(static_cast<unsigned long long>(total_running)) + "/" +
+              std::to_string(static_cast<unsigned long long>(total_apps)) + " Online";
+  out.tone = (total_running > 0U) ? "ok" : "neutral";
+  return out;
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */

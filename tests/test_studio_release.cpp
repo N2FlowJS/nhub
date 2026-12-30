@@ -511,6 +511,22 @@ int main() {
           "Live localhost port probe paused (click Reload for manual scan).");
     CHECK(std::strcmp(live_probe_status_tone(true), "ok") == 0);
     CHECK(std::strcmp(live_probe_status_tone(false), "warn") == 0);
+
+    const auto dot_empty = summarize_hub_status_dot(true, 0U, 0U);
+    CHECK(dot_empty.label == "No Apps");
+    CHECK(std::strcmp(dot_empty.tone, "neutral") == 0);
+
+    const auto dot_idle = summarize_hub_status_dot(true, 0U, 2U);
+    CHECK(dot_idle.label == "0/2 Online");
+    CHECK(std::strcmp(dot_idle.tone, "neutral") == 0);
+
+    const auto dot_on = summarize_hub_status_dot(true, 1U, 2U);
+    CHECK(dot_on.label == "1/2 Online");
+    CHECK(std::strcmp(dot_on.tone, "ok") == 0);
+
+    const auto dot_paused = summarize_hub_status_dot(false, 1U, 2U);
+    CHECK(dot_paused.label == "Probe Paused (1/2)");
+    CHECK(std::strcmp(dot_paused.tone, "warn") == 0);
   }
 
   std::remove(valid_reg.c_str());
