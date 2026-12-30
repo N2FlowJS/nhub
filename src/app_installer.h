@@ -359,6 +359,17 @@ static inline bool nhub_inst_run_process(const char *const *argv) {
 #endif
 }
 
+static inline bool nhub_inst_copy_path(const char *src, char *dst, size_t cap) {
+  if (!src || src[0] == '\0' || !dst || cap == 0U) return false;
+  size_t len = strlen(src);
+  if (len >= cap) {
+    dst[0] = '\0';
+    return false;
+  }
+  memcpy(dst, src, len + 1U);
+  return true;
+}
+
 static inline bool nhub_inst_download_url(const char *url, const char *dest_path, bool github_api_accept) {
   if (!nhub_valid_github_url(url) || !dest_path || dest_path[0] == '\0') return false;
 #ifdef _WIN32
@@ -366,35 +377,44 @@ static inline bool nhub_inst_download_url(const char *url, const char *dest_path
 #else
   const char *curl_bin = "curl";
 #endif
+  bool ok = false;
   if (github_api_accept) {
+    const char *argv[15];
+    argv[0] = curl_bin;
+    argv[1] = "-fsSL";
+    argv[2] = "--proto";
+    argv[3] = "=https";
+    argv[4] = "--tlsv1.2";
+    argv[5] = "--max-time";
+    argv[6] = "30";
+    argv[7] = "-A";
+    argv[8] = "nhub-installer/1.0";
+    argv[9] = "-H";
+    argv[10] = "Accept: application/vnd.github+json";
+    argv[11] = "-o";
+    argv[12] = dest_path;
+    argv[13] = url;
+    argv[14] = NULL;
+    ok = nhub_inst_run_process(argv);
+  } else {
     const char *argv[13];
     argv[0] = curl_bin;
     argv[1] = "-fsSL";
-    argv[2] = "--max-time";
-    argv[3] = "30";
-    argv[4] = "-A";
-    argv[5] = "nhub-installer/1.0";
-    argv[6] = "-H";
-    argv[7] = "Accept: application/vnd.github+json";
-    argv[8] = "-o";
-    argv[9] = dest_path;
-    argv[10] = url;
-    argv[11] = NULL;
-    return nhub_inst_run_process(argv);
-  } else {
-    const char *argv[11];
-    argv[0] = curl_bin;
-    argv[1] = "-fsSL";
-    argv[2] = "--max-time";
-    argv[3] = "120";
-    argv[4] = "-A";
-    argv[5] = "nhub-installer/1.0";
-    argv[6] = "-o";
-    argv[7] = dest_path;
-    argv[8] = url;
-    argv[9] = NULL;
-    return nhub_inst_run_process(argv);
+    argv[2] = "--proto";
+    argv[3] = "=https";
+    argv[4] = "--tlsv1.2";
+    argv[5] = "--max-time";
+    argv[6] = "120";
+    argv[7] = "-A";
+    argv[8] = "nhub-installer/1.0";
+    argv[9] = "-o";
+    argv[10] = dest_path;
+    argv[11] = url;
+    argv[12] = NULL;
+    ok = nhub_inst_run_process(argv);
   }
+  if (!ok) (void)remove(dest_path);
+  return ok;
 }
 
 static inline bool nhub_inst_extract_archive(const char *archive_path, const char *install_dir, bool strip_first) {
@@ -593,7 +613,10 @@ static inline bool nhub_install_app_from_release(
   char rel_path[1100];
   bool rel_downloaded = false;
   if (opts && opts->local_release_json && opts->local_release_json[0] != '\0') {
-    snprintf(rel_path, sizeof(rel_path), "%s", opts->local_release_json);
+    if (!nhub_inst_copy_path(opts->local_release_json, rel_path, sizeof(rel_path))) {
+      snprintf(out->error, sizeof(out->error), "local release JSON path too long");
+      return false;
+    }
   } else {
     char api_url[512];
     if (!nhub_build_api_release_url(app->repo, tag, api_url, sizeof(api_url))) {
@@ -622,9 +645,11 @@ static inline bool nhub_install_app_from_release(
   memset(&rinfo, 0, sizeof(rinfo));
   bool parsed = nhub_parse_release_assets(rel_json, &rinfo);
   free(rel_json);
-  if (!parsed || rinfo.asset_count == 0U) {
+  if (!parsed || rinfo.draft || rinfo.asset_count == 0U) {
+    const bool is_draft = parsed && rinfo.draft;
     nhub_release_assets_free(&rinfo);
-    snprintf(out->error, sizeof(out->error), "no valid release assets found in metadata");
+    snprintf(out->error, sizeof(out->error), "%s",
+             is_draft ? "release is marked as draft" : "no valid release assets found in metadata");
     return false;
   }
   snprintf(out->tag, sizeof(out->tag), "%s", rinfo.tag_name);
@@ -663,7 +688,10 @@ static inline bool nhub_install_app_from_release(
   char sums_path[1100];
   bool sums_downloaded = false;
   if (opts && opts->local_checksums && opts->local_checksums[0] != '\0') {
-    snprintf(sums_path, sizeof(sums_path), "%s", opts->local_checksums);
+    if (!nhub_inst_copy_path(opts->local_checksums, sums_path, sizeof(sums_path))) {
+      snprintf(out->error, sizeof(out->error), "local checksums path too long");
+      return false;
+    }
   } else {
     if (!nhub_valid_github_url(sums_url) ||
         !nhub_probe_join_path(dl_dir, "SHA256SUMS.txt", sums_path, sizeof(sums_path)) ||
@@ -692,7 +720,10 @@ static inline bool nhub_install_app_from_release(
   char archive_path[1100];
   bool archive_downloaded = false;
   if (opts && opts->local_archive && opts->local_archive[0] != '\0') {
-    snprintf(archive_path, sizeof(archive_path), "%s", opts->local_archive);
+    if (!nhub_inst_copy_path(opts->local_archive, archive_path, sizeof(archive_path))) {
+      snprintf(out->error, sizeof(out->error), "local archive path too long");
+      return false;
+    }
   } else {
     if (!nhub_probe_join_path(dl_dir, out->asset_name, archive_path, sizeof(archive_path)) ||
         !nhub_inst_download_url(asset_url, archive_path, false)) {
@@ -814,7 +845,10 @@ static inline bool nhub_self_update(
   char rel_path[1100];
   bool rel_downloaded = false;
   if (opts && opts->local_release_json && opts->local_release_json[0] != '\0') {
-    snprintf(rel_path, sizeof(rel_path), "%s", opts->local_release_json);
+    if (!nhub_inst_copy_path(opts->local_release_json, rel_path, sizeof(rel_path))) {
+      snprintf(out->error, sizeof(out->error), "local release JSON path too long");
+      return false;
+    }
   } else {
     char dl_dir[1024];
     if (!nhub_install_download_dir("nhub", dl_dir, sizeof(dl_dir)) || !nhub_inst_mkdir_p(dl_dir)) {
@@ -848,10 +882,12 @@ static inline bool nhub_self_update(
   memset(&rinfo, 0, sizeof(rinfo));
   bool parsed = nhub_parse_release_assets(rel_json, &rinfo);
   free(rel_json);
-  if (!parsed || rinfo.tag_name[0] == '\0') {
+  if (!parsed || rinfo.draft || rinfo.tag_name[0] == '\0') {
+    const bool is_draft = parsed && rinfo.draft;
     nhub_release_assets_free(&rinfo);
     if (rel_downloaded) (void)remove(rel_path);
-    snprintf(out->error, sizeof(out->error), "invalid N2FlowJS/nhub release metadata");
+    snprintf(out->error, sizeof(out->error), "%s",
+             is_draft ? "release is marked as draft" : "invalid N2FlowJS/nhub release metadata");
     return false;
   }
   snprintf(out->latest_tag, sizeof(out->latest_tag), "%s", rinfo.tag_name);
@@ -921,7 +957,10 @@ static inline bool nhub_check_app_release(
   char rel_path[1100];
   bool rel_downloaded = false;
   if (local_release_json && local_release_json[0] != '\0') {
-    snprintf(rel_path, sizeof(rel_path), "%s", local_release_json);
+    if (!nhub_inst_copy_path(local_release_json, rel_path, sizeof(rel_path))) {
+      snprintf(out->error, sizeof(out->error), "local release JSON path too long");
+      return false;
+    }
   } else {
     char dl_dir[1024];
     if (!nhub_install_download_dir(app->id, dl_dir, sizeof(dl_dir)) || !nhub_inst_mkdir_p(dl_dir)) {
@@ -957,9 +996,12 @@ static inline bool nhub_check_app_release(
   memset(&rinfo, 0, sizeof(rinfo));
   bool parsed = nhub_parse_release_assets(rel_json, &rinfo);
   free(rel_json);
-  if (!parsed || rinfo.tag_name[0] == '\0') {
+  if (!parsed || rinfo.draft || rinfo.tag_name[0] == '\0') {
+    const bool is_draft = parsed && rinfo.draft;
     nhub_release_assets_free(&rinfo);
-    snprintf(out->error, sizeof(out->error), "invalid release metadata for %s", app->repo);
+    snprintf(out->error, sizeof(out->error),
+             is_draft ? "release is marked as draft for %s" : "invalid release metadata for %s",
+             app->repo);
     return false;
   }
   snprintf(out->latest_tag, sizeof(out->latest_tag), "%s", rinfo.tag_name);

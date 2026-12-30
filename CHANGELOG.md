@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Draft Release Rejection, HTTPS-Only Download Flag & Local Path Bounds (`src/app_installer.h`, `tests/test_nhub.c`)**:
+  - Updated `nhub_install_app_from_release()`, `nhub_self_update()`, and `nhub_check_app_release()` to explicitly reject GitHub releases marked `"draft": true` instead of advertising or installing unpublished drafts.
+  - Added shared `nhub_inst_copy_path()` bounds validation for `local_release_json`, `local_checksums`, and `local_archive` overrides (`>= sizeof(buf)`), enforced `--proto =https --tlsv1.2` on `curl` transfers in `nhub_inst_download_url()`, and removed partial destination files on failed downloads.
+  - Expanded `test_app_installer_helpers()` in `tests/test_nhub.c` (`nhub_suite`) covering draft release rejection across check/install/self-update paths and overlong local override path guards.
+
 - **Missing-Binaries Rollback, Host-Arch Archive Selection & Prefix Bounds in Installer (`src/app_installer.h`, `tests/test_nhub.c`, `tests/test_nhub_cli.cmake`)**:
   - Updated `nhub_install_app_from_release()` to verify that `nhub_probe_any_app_bin()` succeeds after extraction/retry when `target_bins > 0`, restoring `.old` backed-up executables via `nhub_inst_restore_backup_bins()` and returning an explicit error instead of succeeding with zero binaries if an archive lacks `bin/` executables.
   - Added host-architecture-aware scoring (`aarch64`/`arm64` vs `x86_64`/`amd64`/`x64`) in `nhub_install_select_archive_asset()` and explicit `>= sizeof(out->install_dir)` length rejection in both `nhub_install_app_from_release()` and `nhub_self_update()`.

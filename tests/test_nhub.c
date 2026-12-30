@@ -715,6 +715,43 @@ static int test_app_installer_helpers(void) {
   CHECK(!nhub_check_app_release(NULL, "0.1.2", chk_rel_path, &cres));
   CHECK(!cres.ok && cres.error[0] != '\0');
   (void)remove(chk_rel_path);
+
+  /* Draft release JSON must be rejected in check, install, and self-update */
+  const char *draft_rel_path = "nhub_test_draft_release.json";
+  FILE *fp_draft = fopen(draft_rel_path, "wb");
+  CHECK(fp_draft != NULL);
+  const char *draft_json =
+      "{\"tag_name\":\"v9.9.9\",\"draft\":true,\"html_url\":\"https://github.com/N2FlowJS/nhub/releases/tag/v9.9.9\","
+      "\"assets\":[{\"name\":\"nhub-9.9.9-linux-x86_64.tar.gz\",\"size\":12,\"browser_download_url\":\"https://github.com/N2FlowJS/nhub/releases/download/v9.9.9/nhub-9.9.9-linux-x86_64.tar.gz\"}]}";
+  CHECK(fwrite(draft_json, 1U, strlen(draft_json), fp_draft) == strlen(draft_json));
+  CHECK(fclose(fp_draft) == 0);
+
+  CHECK(!nhub_check_app_release(&self_app, "0.1.2", draft_rel_path, &cres));
+  CHECK(!cres.ok && strstr(cres.error, "draft") != NULL);
+
+  nhub_install_opts_t draft_iopts;
+  memset(&draft_iopts, 0, sizeof(draft_iopts));
+  draft_iopts.install_dir = ".";
+  draft_iopts.local_release_json = draft_rel_path;
+  nhub_install_result_t draft_ires;
+  CHECK(!nhub_install_app_from_release(&self_app, &draft_iopts, &draft_ires));
+  CHECK(!draft_ires.ok && strstr(draft_ires.error, "draft") != NULL);
+
+  nhub_self_update_opts_t draft_sopts;
+  memset(&draft_sopts, 0, sizeof(draft_sopts));
+  draft_sopts.check_only = true;
+  draft_sopts.install_dir = ".";
+  draft_sopts.local_release_json = draft_rel_path;
+  CHECK(!nhub_self_update(&draft_sopts, &sres));
+  CHECK(!sres.ok && strstr(sres.error, "draft") != NULL);
+  (void)remove(draft_rel_path);
+
+  /* Oversized local override path (>1100 bytes) must be rejected cleanly instead of truncated */
+  char overlong_local[1250];
+  memset(overlong_local, 'p', sizeof(overlong_local) - 1U);
+  overlong_local[sizeof(overlong_local) - 1U] = '\0';
+  CHECK(!nhub_check_app_release(&self_app, "0.1.2", overlong_local, &cres));
+  CHECK(!cres.ok && strstr(cres.error, "too long") != NULL);
   return 0;
 }
 
