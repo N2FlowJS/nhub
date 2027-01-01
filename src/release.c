@@ -130,6 +130,15 @@ bool nhub_build_release_urls(
     size_t download_cap,
     char *out_checksums_url,
     size_t checksums_cap) {
+  if (out_release_url && release_cap > 0U) {
+    out_release_url[0] = '\0';
+  }
+  if (out_download_url && download_cap > 0U) {
+    out_download_url[0] = '\0';
+  }
+  if (out_checksums_url && checksums_cap > 0U) {
+    out_checksums_url[0] = '\0';
+  }
   if (!nhub_valid_repo(repo) || !nhub_valid_tag(tag) || !nhub_valid_asset_name(asset_name)) {
     return false;
   }
@@ -143,6 +152,7 @@ bool nhub_build_release_urls(
   if (out_download_url && download_cap > 0U) {
     int n = snprintf(out_download_url, download_cap, "https://github.com/%s/releases/download/%s/%s", repo, tag, asset_name);
     if (n < 0 || (size_t)n >= download_cap || !nhub_valid_github_url(out_download_url)) {
+      if (out_release_url && release_cap > 0U) out_release_url[0] = '\0';
       out_download_url[0] = '\0';
       return false;
     }
@@ -150,6 +160,8 @@ bool nhub_build_release_urls(
   if (out_checksums_url && checksums_cap > 0U) {
     int n = snprintf(out_checksums_url, checksums_cap, "https://github.com/%s/releases/download/%s/SHA256SUMS.txt", repo, tag);
     if (n < 0 || (size_t)n >= checksums_cap || !nhub_valid_github_url(out_checksums_url)) {
+      if (out_release_url && release_cap > 0U) out_release_url[0] = '\0';
+      if (out_download_url && download_cap > 0U) out_download_url[0] = '\0';
       out_checksums_url[0] = '\0';
       return false;
     }

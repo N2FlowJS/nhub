@@ -156,6 +156,17 @@ static int test_sha256_vectors_and_files(void) {
   CHECK(!nhub_lookup_sha256sums("# comment only\n   \r\n", "app.zip", found_hex));
   CHECK(!nhub_lookup_sha256sums(sums, "", found_hex));
   CHECK(!nhub_lookup_sha256sums(NULL, "app.zip", found_hex));
+  /* Duplicate identical entries remain allowed; conflicting digests must fail closed */
+  const char *dup_ok =
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  app.zip\n"
+      "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855  ./app.zip\n";
+  CHECK(nhub_lookup_sha256sums(dup_ok, "app.zip", found_hex));
+  CHECK(strcmp(found_hex, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") == 0);
+  const char *dup_conflict =
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  app.zip\n"
+      "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1  app.zip\n";
+  CHECK(!nhub_lookup_sha256sums(dup_conflict, "app.zip", found_hex));
+  CHECK(found_hex[0] == '\0');
   CHECK(!nhub_sha256_file(NULL, file_hex));
   CHECK(!nhub_sha256_file("", file_hex));
   CHECK(!nhub_sha256_file(".", file_hex));
@@ -231,6 +242,12 @@ static int test_release_validators(void) {
   CHECK(!nhub_build_release_urls("N2FlowJS/nbase", "v1.35.52", "nbase.tar.gz",
                                  tiny, sizeof(tiny), dl, sizeof(dl), sums, sizeof(sums)));
   CHECK(tiny[0] == '\0');
+  CHECK(!nhub_build_release_urls("N2FlowJS/nbase", "v1.35.52", "nbase.tar.gz",
+                                 rel, sizeof(rel), tiny, sizeof(tiny), sums, sizeof(sums)));
+  CHECK(rel[0] == '\0' && tiny[0] == '\0' && sums[0] == '\0');
+  CHECK(!nhub_build_release_urls("N2FlowJS/nbase", "v1.35.52", "nbase.tar.gz",
+                                 rel, sizeof(rel), dl, sizeof(dl), tiny, sizeof(tiny)));
+  CHECK(rel[0] == '\0' && dl[0] == '\0' && tiny[0] == '\0');
   CHECK(!nhub_build_release_urls("bad repo", "v1.0.0", "a.zip", rel, sizeof(rel), dl, sizeof(dl), sums, sizeof(sums)));
   CHECK(!nhub_build_release_urls("N2FlowJS/nbase", "", "a.zip", rel, sizeof(rel), dl, sizeof(dl), sums, sizeof(sums)));
   CHECK(!nhub_build_release_urls("N2FlowJS/nbase", "v1.0.0", "", rel, sizeof(rel), dl, sizeof(dl), sums, sizeof(sums)));

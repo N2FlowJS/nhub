@@ -331,6 +331,8 @@ bool nhub_lookup_sha256sums(const char *sums_text, const char *asset_name, char 
   if (!sums_text || !asset_name || asset_name[0] == '\0' || !out_hex) {
     return false;
   }
+  bool found = false;
+  char matched[65] = "";
   const char *p = sums_text;
   while (*p != '\0') {
     const char *nl = strchr(p, '\n');
@@ -343,11 +345,28 @@ bool nhub_lookup_sha256sums(const char *sums_text, const char *asset_name, char 
       char name_buf[512];
       if (nhub_parse_sha256sums_line(line_buf, hex_buf, name_buf, sizeof(name_buf)) &&
           strcmp(name_buf, asset_name) == 0) {
-        memcpy(out_hex, hex_buf, 65U);
-        return true;
+        if (!found) {
+          memcpy(matched, hex_buf, 65U);
+          found = true;
+        } else {
+          unsigned char diff = 0U;
+          for (size_t i = 0U; i < NHUB_SHA256_HEX_LEN; i++) {
+            char a = (char)tolower((unsigned char)matched[i]);
+            char b = (char)tolower((unsigned char)hex_buf[i]);
+            diff |= (unsigned char)(a ^ b);
+          }
+          if (diff != 0U) {
+            out_hex[0] = '\0';
+            return false;
+          }
+        }
       }
     }
     p = nl ? (nl + 1) : (p + len);
+  }
+  if (found) {
+    memcpy(out_hex, matched, 65U);
+    return true;
   }
   return false;
 }

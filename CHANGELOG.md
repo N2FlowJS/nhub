@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Conflicting Duplicate `SHA256SUMS` Rejection & Atomic URL Output Clearing (`src/sha256.c`, `src/release.c`, `tests/test_nhub.c`)**:
+  - Updated `nhub_lookup_sha256sums()` in `src/sha256.c` to scan all matching entries for the requested asset, allowing identical repeated lines (case-insensitive) while failing closed and clearing `out_hex` if conflicting digests appear for the same filename.
+  - Updated `nhub_build_release_urls()` in `src/release.c` to clear all caller-provided output buffers on any validation or truncation failure so partial URLs are never returned.
+  - Added regression assertions in `tests/test_nhub.c` (`nhub_suite`).
+
 - **Draft Release Rejection, HTTPS-Only Download Flag & Local Path Bounds (`src/app_installer.h`, `tests/test_nhub.c`)**:
   - Updated `nhub_install_app_from_release()`, `nhub_self_update()`, and `nhub_check_app_release()` to explicitly reject GitHub releases marked `"draft": true` instead of advertising or installing unpublished drafts.
   - Added shared `nhub_inst_copy_path()` bounds validation for `local_release_json`, `local_checksums`, and `local_archive` overrides (`>= sizeof(buf)`), enforced `--proto =https --tlsv1.2` on `curl` transfers in `nhub_inst_download_url()`, and removed partial destination files on failed downloads.
