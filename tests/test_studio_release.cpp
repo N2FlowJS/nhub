@@ -779,6 +779,14 @@ int main() {
     const auto av_fb = format_hub_app_avatar("", "invalid");
     CHECK(av_fb.label == "N Hub" && std::strcmp(av_fb.tone, "neutral") == 0);
 
+    /* Shared SegmentedControl labels helper */
+    size_t seg_cnt = 0U;
+    const char *const *seg_lbls = app_filter_segmented_labels(&seg_cnt);
+    CHECK(seg_cnt == 3U && seg_lbls != nullptr);
+    CHECK(std::strcmp(seg_lbls[0], "All Apps") == 0);
+    CHECK(std::strcmp(seg_lbls[1], "Installed") == 0);
+    CHECK(std::strcmp(seg_lbls[2], "Running") == 0);
+
     /* Shared Timeline helper */
     const auto tl_empty = build_hub_timeline(0U, 0U, false, false);
     CHECK(tl_empty.size() == 3U);

@@ -1374,11 +1374,16 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     RECT chip_rc[3];
     compute_win_app_chip_rects(chip_rc);
     const int active_ci = app_filter_index(g_win.app_filter);
+    std::wstring wseg[3];
+    const wchar_t *wseg_ptrs[3];
     for (int ci = 0; ci < 3; ci++) {
-      const std::wstring wlbl = utf8_to_wide(app_filter_chip_label(ci));
-      const std::wstring wcnt = std::to_wstring(static_cast<unsigned long long>(cnts[ci]));
-      nui::win32::draw_chip(hdc, chip_rc[ci], wlbl.c_str(), ci == active_ci, g_win.theme, wcnt.c_str());
+      const std::string lbl =
+          std::string(app_filter_chip_label(ci)) + " (" + std::to_string(cnts[ci]) + ")";
+      wseg[ci] = utf8_to_wide(lbl);
+      wseg_ptrs[ci] = wseg[ci].c_str();
     }
+    RECT seg_rc = {chip_rc[0].left, chip_rc[0].top, chip_rc[2].right, chip_rc[2].bottom};
+    nui::win32::draw_segmented(hdc, seg_rc, wseg_ptrs, 3U, active_ci, g_win.theme, true, false);
     const size_t vis = count_visible_apps(g_win.snap, g_win.app_filter, g_win.search_query);
     if (w >= 860) {
       const HubBreadcrumbCopy bc =
@@ -3362,7 +3367,7 @@ void sync_gtk_app_filter_chips(GtkHubState *st, size_t visible) {
   }
 #ifdef NHUB_HAS_NUI
   if (!st->filter_chips.empty()) {
-    nui::gtk3::set_active_chip(st->filter_chips.data(), st->filter_chips.size(), active_ci);
+    nui::gtk3::set_segmented_active(st->filter_chips.data(), st->filter_chips.size(), static_cast<int>(active_ci));
   }
 #else
   for (size_t i = 0U; i < st->filter_chips.size(); i++) {
@@ -4459,7 +4464,7 @@ int main(int argc, char **argv) {
     st.app_filter_tag_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     GtkWidget *chip_right = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
 #ifdef NHUB_HAS_NUI
-    GtkWidget *chip_group = nui::gtk3::make_chip_group(kChipLabels, 3U, 0U, &st.filter_chips);
+    GtkWidget *chip_group = nui::gtk3::make_segmented(kChipLabels, 3U, 0, &st.filter_chips, true);
     GtkWidget *probe_sw = nui::gtk3::make_switch("Live Probe (3s)", true, &st.live_probe_switch);
     g_signal_connect(st.live_probe_switch, "notify::active", G_CALLBACK(on_gtk_live_probe_notify), &st);
     gtk_style_context_add_class(gtk_widget_get_style_context(st.app_match_lbl), "nui-muted");

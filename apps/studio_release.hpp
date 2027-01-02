@@ -612,6 +612,16 @@ inline const char *app_filter_chip_label(int index) {
   return "All Apps";
 }
 
+inline const char *const *app_filter_segmented_labels(size_t *out_count = nullptr) {
+  static const char *const kLabels[3] = {
+      app_filter_chip_label(0),
+      app_filter_chip_label(1),
+      app_filter_chip_label(2),
+  };
+  if (out_count) *out_count = 3U;
+  return kLabels;
+}
+
 inline bool app_matches_filter(size_t installed_bins, bool port_open, AppFilterMode mode) {
   if (mode == AppFilterMode::INSTALLED) return installed_bins > 0U;
   if (mode == AppFilterMode::RUNNING) return port_open;
