@@ -1596,6 +1596,53 @@ inline HubAppAvatarCopy format_hub_app_avatar(
   return out;
 }
 
+struct HubTimelineEntry {
+  std::string title;
+  std::string meta;
+  std::string desc;
+  const char *tone;
+};
+
+inline std::vector<HubTimelineEntry> build_hub_timeline(
+    size_t total_apps,
+    size_t running_apps,
+    bool release_verified,
+    bool self_busy) {
+  std::vector<HubTimelineEntry> out;
+  out.reserve(3U);
+
+  HubTimelineEntry reg;
+  reg.title = "Registry";
+  reg.meta = std::to_string(running_apps) + "/" + std::to_string(total_apps) + " online";
+  reg.desc = (total_apps == 0U)
+                 ? "No ecosystem apps registered."
+                 : ((running_apps > 0U)
+                        ? "Live services detected on localhost."
+                        : "Registry loaded; services currently offline.");
+  reg.tone = (total_apps == 0U) ? "neutral" : ((running_apps > 0U) ? "ok" : "warn");
+  out.push_back(std::move(reg));
+
+  HubTimelineEntry rel;
+  rel.title = "Release SHA-256";
+  rel.meta = release_verified ? "Verified" : "Unverified";
+  rel.desc = release_verified
+                 ? "Artifact digest matches SHA256SUMS."
+                 : "Load release metadata and verify SHA-256 before running.";
+  rel.tone = release_verified ? "ok" : "neutral";
+  out.push_back(std::move(rel));
+
+  HubTimelineEntry self_ev;
+  self_ev.title = "Self Update";
+  self_ev.meta = self_busy ? "In progress" : "Idle";
+  self_ev.desc = self_busy
+                     ? "Checking or verifying N2FlowJS/nhub release..."
+                     : "Ready to check for nhub updates.";
+  self_ev.tone = self_busy ? "warn" : "ok";
+  out.push_back(std::move(self_ev));
+
+  return out;
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */

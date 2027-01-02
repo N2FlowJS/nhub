@@ -1708,6 +1708,38 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     nui::win32::draw_empty_state(hdc, rempty, wt.c_str(), wd.c_str(), g_win.theme);
   }
   int h = rc.bottom - rc.top;
+#ifdef NHUB_HAS_NUI
+  if (!g_win.release.active && h > y + 260) {
+    const std::vector<HubTimelineEntry> tl = build_hub_timeline(
+        g_win.snap.apps.size(),
+        g_win.snap.total_running,
+        g_win.release.status == "verified",
+        g_win.install_busy && g_win.busy_self_update);
+    std::vector<std::wstring> wtitles, wmetas, wdescs;
+    std::vector<nui::win32::TimelineItem> titems;
+    wtitles.reserve(tl.size());
+    wmetas.reserve(tl.size());
+    wdescs.reserve(tl.size());
+    titems.reserve(tl.size());
+    for (const auto &e : tl) {
+      wtitles.push_back(utf8_to_wide(e.title));
+      wmetas.push_back(utf8_to_wide(e.meta));
+      wdescs.push_back(utf8_to_wide(e.desc));
+      nui::win32::TimelineItem ti;
+      ti.title = wtitles.back().c_str();
+      ti.meta = wmetas.back().c_str();
+      ti.desc = wdescs.back().c_str();
+      ti.tone = nui_tone_from_name(e.tone);
+      titems.push_back(ti);
+    }
+    const int tl_top = y + 84;
+    const int tl_bot = h - 42;
+    if (tl_bot - tl_top >= 150) {
+      RECT tl_rc = {28, tl_top, w - 28, tl_bot};
+      nui::win32::draw_timeline(hdc, tl_rc, titems.data(), titems.size(), g_win.theme);
+    }
+  }
+#endif
   if (h > 40) {
     RECT ftr = {0, h - 30, w, h};
     FillRect(hdc, &ftr, g_win.theme.br_surface);
@@ -2712,6 +2744,7 @@ struct GtkHubState {
   GtkWidget *breadcrumb_slot = nullptr;
   GtkWidget *check_all_btn = nullptr;
   GtkWidget *self_card_slot = nullptr;
+  GtkWidget *hub_timeline_slot = nullptr;
   GtkWidget *self_update_btn = nullptr;
   GtkWidget *theme_btn = nullptr;
   GtkWidget *search_entry = nullptr;
@@ -2933,6 +2966,7 @@ struct GtkRowCheckDonePayload {
 
 size_t populate_apps(GtkHubState *st);
 void populate_self_card(GtkHubState *st);
+void update_gtk_hub_timeline(GtkHubState *st);
 
 gboolean on_gtk_row_check_done(gpointer data) {
   std::unique_ptr<GtkRowCheckDonePayload> payload(static_cast<GtkRowCheckDonePayload *>(data));
@@ -3502,6 +3536,42 @@ void populate_self_card(GtkHubState *st) {
   }
   gtk_box_pack_start(GTK_BOX(st->self_card_slot), card, TRUE, TRUE, 0);
   gtk_widget_show_all(st->self_card_slot);
+  update_gtk_hub_timeline(st);
+}
+
+void update_gtk_hub_timeline(GtkHubState *st) {
+  if (!st || !st->hub_timeline_slot) return;
+  clear_gtk_container(st->hub_timeline_slot);
+  const std::vector<HubTimelineEntry> tl = build_hub_timeline(
+      st->snap.apps.size(),
+      st->snap.total_running,
+      st->release.status == "verified",
+      st->install_busy && st->busy_self_update);
+#ifdef NHUB_HAS_NUI
+  std::vector<nui::gtk3::TimelineItem> items;
+  items.reserve(tl.size());
+  for (const auto &e : tl) {
+    nui::gtk3::TimelineItem it;
+    it.title = e.title.c_str();
+    it.meta = e.meta.c_str();
+    it.desc = e.desc.c_str();
+    it.tone = nui_tone_from_name(e.tone);
+    items.push_back(it);
+  }
+  GtkWidget *tw = nui::gtk3::make_timeline(items.data(), items.size());
+  gtk_box_pack_start(GTK_BOX(st->hub_timeline_slot), tw, TRUE, TRUE, 0);
+#else
+  std::string line;
+  for (size_t i = 0U; i < tl.size(); ++i) {
+    if (i > 0U) line += "  |  ";
+    line += tl[i].title + ": " + tl[i].meta;
+  }
+  GtkWidget *lbl = gtk_label_new(line.c_str());
+  gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+  gtk_label_set_line_wrap(GTK_LABEL(lbl), TRUE);
+  gtk_box_pack_start(GTK_BOX(st->hub_timeline_slot), lbl, TRUE, TRUE, 0);
+#endif
+  gtk_widget_show_all(st->hub_timeline_slot);
 }
 
 size_t populate_apps(GtkHubState *st) {
@@ -3886,6 +3956,7 @@ void update_gtk_release_card(GtkHubState *st) {
       gtk_widget_hide(st->release_card);
     }
   }
+  update_gtk_hub_timeline(st);
 }
 
 void on_release_assets_prev(GtkButton *, gpointer data) {
@@ -4390,6 +4461,9 @@ int main(int argc, char **argv) {
   gtk_box_pack_start(GTK_BOX(list_inner), st.self_card_slot, FALSE, FALSE, 0);
   st.apps_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
   gtk_box_pack_start(GTK_BOX(list_inner), st.apps_box, FALSE, FALSE, 0);
+  st.hub_timeline_slot = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_widget_set_margin_top(st.hub_timeline_slot, 6);
+  gtk_box_pack_start(GTK_BOX(list_inner), st.hub_timeline_slot, FALSE, FALSE, 0);
   gtk_container_add(GTK_CONTAINER(list_scroll), list_inner);
   gtk_box_pack_start(GTK_BOX(body), list_scroll, TRUE, TRUE, 0);
 

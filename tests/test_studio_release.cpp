@@ -778,6 +778,22 @@ int main() {
     CHECK(av_flow.label == "N Flow" && std::strcmp(av_flow.tone, "err") == 0);
     const auto av_fb = format_hub_app_avatar("", "invalid");
     CHECK(av_fb.label == "N Hub" && std::strcmp(av_fb.tone, "neutral") == 0);
+
+    /* Shared Timeline helper */
+    const auto tl_empty = build_hub_timeline(0U, 0U, false, false);
+    CHECK(tl_empty.size() == 3U);
+    CHECK(tl_empty[0].title == "Registry" && tl_empty[0].meta == "0/0 online" && std::strcmp(tl_empty[0].tone, "neutral") == 0);
+    CHECK(tl_empty[1].title == "Release SHA-256" && tl_empty[1].meta == "Unverified" && std::strcmp(tl_empty[1].tone, "neutral") == 0);
+    CHECK(tl_empty[2].title == "Self Update" && tl_empty[2].meta == "Idle" && std::strcmp(tl_empty[2].tone, "ok") == 0);
+
+    const auto tl_active = build_hub_timeline(3U, 2U, true, true);
+    CHECK(tl_active.size() == 3U);
+    CHECK(tl_active[0].meta == "2/3 online" && std::strcmp(tl_active[0].tone, "ok") == 0);
+    CHECK(tl_active[1].meta == "Verified" && std::strcmp(tl_active[1].tone, "ok") == 0);
+    CHECK(tl_active[2].meta == "In progress" && std::strcmp(tl_active[2].tone, "warn") == 0);
+
+    const auto tl_offline = build_hub_timeline(2U, 0U, false, false);
+    CHECK(tl_offline[0].meta == "0/2 online" && std::strcmp(tl_offline[0].tone, "warn") == 0);
   }
 
   std::remove(valid_reg.c_str());
