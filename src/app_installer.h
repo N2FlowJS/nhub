@@ -463,6 +463,7 @@ static inline void nhub_inst_cleanup_old_bins(
     bool is_win) {
   if (!app || !bin_dir || bin_dir[0] == '\0') return;
   size_t n = is_win ? app->windows_bin_count : app->linux_bin_count;
+  if (n > NHUB_MAX_BINARIES) n = NHUB_MAX_BINARIES;
   for (size_t i = 0U; i < n; i++) {
     const char *bname = is_win ? app->windows_bins[i] : app->linux_bins[i];
     char bpath[1200];

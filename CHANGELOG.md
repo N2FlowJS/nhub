@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Bounds Clamp in `nhub_inst_cleanup_old_bins()` (`src/app_installer.h`, `tests/test_nhub.c`)**:
+  - Clamped `n` to `NHUB_MAX_BINARIES` in `nhub_inst_cleanup_old_bins()` to match `nhub_inst_backup_running_bins()` and `nhub_inst_restore_backup_bins()`, preventing out-of-bounds reads if a registry entry reports more than `NHUB_MAX_BINARIES` binaries.
+  - Added a regression test in `test_app_installer_helpers()` (`nhub_suite`).
+
 - **Conflicting Duplicate `SHA256SUMS` Rejection & Atomic URL Output Clearing (`src/sha256.c`, `src/release.c`, `tests/test_nhub.c`)**:
   - Updated `nhub_lookup_sha256sums()` in `src/sha256.c` to scan all matching entries for the requested asset, allowing identical repeated lines (case-insensitive) while failing closed and clearing `out_hex` if conflicting digests appear for the same filename.
   - Updated `nhub_build_release_urls()` in `src/release.c` to clear all caller-provided output buffers on any validation or truncation failure so partial URLs are never returned.

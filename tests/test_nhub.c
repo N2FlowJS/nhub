@@ -769,6 +769,28 @@ static int test_app_installer_helpers(void) {
   overlong_local[sizeof(overlong_local) - 1U] = '\0';
   CHECK(!nhub_check_app_release(&self_app, "0.1.2", overlong_local, &cres));
   CHECK(!cres.ok && strstr(cres.error, "too long") != NULL);
+
+  /* nhub_inst_cleanup_old_bins() must clamp bin count to NHUB_MAX_BINARIES */
+  {
+    const char *old_tmp_bin = "nhub_test_cleanup_bin.old";
+    FILE *fp_old = fopen(old_tmp_bin, "wb");
+    CHECK(fp_old != NULL);
+    CHECK(fclose(fp_old) == 0);
+    nhub_registry_app_t oversized_app;
+    memset(&oversized_app, 0, sizeof(oversized_app));
+    snprintf(oversized_app.linux_bins[0], sizeof(oversized_app.linux_bins[0]), "nhub_test_cleanup_bin");
+    snprintf(oversized_app.windows_bins[0], sizeof(oversized_app.windows_bins[0]), "nhub_test_cleanup_bin");
+    oversized_app.linux_bin_count = NHUB_MAX_BINARIES + 16U;
+    oversized_app.windows_bin_count = NHUB_MAX_BINARIES + 16U;
+    nhub_inst_cleanup_old_bins(&oversized_app, ".", false);
+    CHECK(!nhub_probe_is_regular_file(old_tmp_bin));
+
+    fp_old = fopen(old_tmp_bin, "wb");
+    CHECK(fp_old != NULL);
+    CHECK(fclose(fp_old) == 0);
+    nhub_inst_cleanup_old_bins(&oversized_app, ".", true);
+    CHECK(!nhub_probe_is_regular_file(old_tmp_bin));
+  }
   return 0;
 }
 
