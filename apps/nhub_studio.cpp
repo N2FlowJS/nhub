@@ -1709,7 +1709,20 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
   }
   int h = rc.bottom - rc.top;
 #ifdef NHUB_HAS_NUI
-  if (!g_win.release.active && h > y + 260) {
+  if (!g_win.release.active && h > y + 168) {
+    const HubCalloutCopy co = format_sha_policy_callout(
+        g_win.release.status == "verified",
+        g_win.release.status == "mismatch");
+    const std::wstring wco_t = utf8_to_wide(co.title);
+    const std::wstring wco_b = utf8_to_wide(co.body);
+    const int co_top = y + 76;
+    const int co_bot = co_top + 52;
+    if (co_bot <= h - 42) {
+      RECT co_rc = {28, co_top, w - 28, co_bot};
+      nui::win32::draw_callout(
+          hdc, co_rc, wco_t.c_str(), wco_b.c_str(),
+          g_win.theme, nui_tone_from_name(co.tone));
+    }
     const std::vector<HubTimelineEntry> tl = build_hub_timeline(
         g_win.snap.apps.size(),
         g_win.snap.total_running,
@@ -1732,7 +1745,7 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
       ti.tone = nui_tone_from_name(e.tone);
       titems.push_back(ti);
     }
-    const int tl_top = y + 84;
+    const int tl_top = co_bot + 10;
     const int tl_bot = h - 42;
     if (tl_bot - tl_top >= 150) {
       RECT tl_rc = {28, tl_top, w - 28, tl_bot};
@@ -2762,6 +2775,7 @@ struct GtkHubState {
   GtkWidget *install_prog_val = nullptr;
   GtkWidget *release_card = nullptr;
   GtkWidget *release_empty_card = nullptr;
+  GtkWidget *sha_callout_slot = nullptr;
   GtkWidget *release_label = nullptr;
   GtkWidget *release_badge_slot = nullptr;
   GtkWidget *release_kv_slot = nullptr;
@@ -3574,6 +3588,28 @@ void update_gtk_hub_timeline(GtkHubState *st) {
   gtk_widget_show_all(st->hub_timeline_slot);
 }
 
+void update_gtk_sha_callout(GtkHubState *st) {
+  if (!st || !st->sha_callout_slot) return;
+  clear_gtk_container(st->sha_callout_slot);
+  const HubCalloutCopy co = format_sha_policy_callout(
+      st->release.status == "verified",
+      st->release.status == "mismatch");
+#ifdef NHUB_HAS_NUI
+  GtkWidget *cw = nui::gtk3::make_callout(
+      co.title.c_str(),
+      co.body.c_str(),
+      nui_tone_from_name(co.tone));
+  gtk_box_pack_start(GTK_BOX(st->sha_callout_slot), cw, TRUE, TRUE, 0);
+#else
+  std::string line = co.title + ": " + co.body;
+  GtkWidget *lbl = gtk_label_new(line.c_str());
+  gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+  gtk_label_set_line_wrap(GTK_LABEL(lbl), TRUE);
+  gtk_box_pack_start(GTK_BOX(st->sha_callout_slot), lbl, TRUE, TRUE, 0);
+#endif
+  gtk_widget_show_all(st->sha_callout_slot);
+}
+
 size_t populate_apps(GtkHubState *st) {
   GList *children = gtk_container_get_children(GTK_CONTAINER(st->apps_box));
   for (GList *it = children; it != nullptr; it = it->next) {
@@ -3956,6 +3992,7 @@ void update_gtk_release_card(GtkHubState *st) {
       gtk_widget_hide(st->release_card);
     }
   }
+  update_gtk_sha_callout(st);
   update_gtk_hub_timeline(st);
 }
 
@@ -4536,6 +4573,8 @@ int main(int argc, char **argv) {
 #endif
       gtk_box_pack_start(GTK_BOX(body), st.release_empty_card, FALSE, FALSE, 0);
     }
+    st.sha_callout_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_box_pack_start(GTK_BOX(body), st.sha_callout_slot, FALSE, FALSE, 4);
     update_gtk_release_card(&st);
   }
 

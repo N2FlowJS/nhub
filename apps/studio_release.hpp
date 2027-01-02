@@ -1643,6 +1643,32 @@ inline std::vector<HubTimelineEntry> build_hub_timeline(
   return out;
 }
 
+struct HubCalloutCopy {
+  std::string title;
+  std::string body;
+  const char *tone;
+};
+
+inline HubCalloutCopy format_sha_policy_callout(bool verified, bool has_mismatch) {
+  HubCalloutCopy out;
+  if (has_mismatch) {
+    out.title = "SHA-256 Verification Failed";
+    out.body = "Do not run or install this artifact until the checksum matches SHA256SUMS.";
+    out.tone = "err";
+    return out;
+  }
+  if (verified) {
+    out.title = "SHA-256 Policy Satisfied";
+    out.body = "Artifact digest matches SHA256SUMS and is verified for install or launch.";
+    out.tone = "ok";
+    return out;
+  }
+  out.title = "Verify SHA-256 Before Running";
+  out.body = "Load a release JSON and SHA256SUMS or verify the local file before installing or launching.";
+  out.tone = "neutral";
+  return out;
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */

@@ -794,6 +794,24 @@ int main() {
 
     const auto tl_offline = build_hub_timeline(2U, 0U, false, false);
     CHECK(tl_offline[0].meta == "0/2 online" && std::strcmp(tl_offline[0].tone, "warn") == 0);
+
+    /* Shared Callout SHA-256 policy helper */
+    const auto co_neutral = format_sha_policy_callout(false, false);
+    CHECK(std::strcmp(co_neutral.tone, "neutral") == 0);
+    CHECK(co_neutral.title == "Verify SHA-256 Before Running");
+    CHECK(co_neutral.body.find("SHA256SUMS") != std::string::npos);
+
+    const auto co_ok = format_sha_policy_callout(true, false);
+    CHECK(std::strcmp(co_ok.tone, "ok") == 0);
+    CHECK(co_ok.title == "SHA-256 Policy Satisfied");
+
+    const auto co_err = format_sha_policy_callout(false, true);
+    CHECK(std::strcmp(co_err.tone, "err") == 0);
+    CHECK(co_err.title == "SHA-256 Verification Failed");
+
+    const auto co_err_wins = format_sha_policy_callout(true, true);
+    CHECK(std::strcmp(co_err_wins.tone, "err") == 0);
+    CHECK(co_err_wins.title == "SHA-256 Verification Failed");
   }
 
   std::remove(valid_reg.c_str());

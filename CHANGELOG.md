@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added unit and CLI regression tests covering multi-arch selection, overlong prefix rejection, and `.old` binary rollback on archives missing `bin/` executables (`nhub_suite`, `nhub_cli_smoke`).
 
 ### Added
+- **Shared `nui` `Callout` SHA-256 Policy Note in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
+  - Added `HubCalloutCopy` and `format_sha_policy_callout()` in `apps/studio_release.hpp` (tested in `nhub_studio_release_suite`) surfacing SHA-256 verification policy notes before running or installing (`"ok"` / `"err"` / `"neutral"` tones, fail-closed when mismatch is set).
+  - Integrated `nui::gtk3::make_callout()` (with `GtkLabel` fallback when `NHUB_HAS_NUI` is disabled) below the release verification block on Linux GTK3 and `nui::win32::draw_callout()` in open non-overlapping space above the hub timeline on Windows Win32.
+
 - **Shared `nui` `Timeline` Hub Activity Summary in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
   - Added `HubTimelineEntry` and `build_hub_timeline()` in `apps/studio_release.hpp` (tested in `nhub_studio_release_suite`) summarizing `Registry`, `Release SHA-256`, and `Self Update` status with semantic tones.
   - Integrated `nui::gtk3::make_timeline()` (with `GtkLabel` fallback when `NHUB_HAS_NUI` is disabled) in `hub_timeline_slot` on Linux GTK3 and `nui::win32::draw_timeline()` in open vertical space below the empty release state on Windows Win32.
