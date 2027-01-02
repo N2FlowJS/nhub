@@ -1541,6 +1541,11 @@ inline int shortcut_target_filter(HubShortcutAction action) {
   }
 }
 
+inline const char *format_copy_button_label(const char *idle_label, bool copied) {
+  if (copied) return "Copied!";
+  return (idle_label && idle_label[0] != '\0') ? idle_label : "Copy";
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */

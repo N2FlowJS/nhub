@@ -752,6 +752,14 @@ int main() {
     CHECK(shortcut_target_filter(HubShortcutAction::FILTER_INSTALLED) == 1);
     CHECK(shortcut_target_filter(HubShortcutAction::FILTER_RUNNING) == 2);
     CHECK(shortcut_target_filter(HubShortcutAction::RELOAD) == -1);
+
+    /* Shared CopyButton label helper */
+    CHECK(std::strcmp(format_copy_button_label("Copy SHA-256", false), "Copy SHA-256") == 0);
+    CHECK(std::strcmp(format_copy_button_label("Copy SHA-256", true), "Copied!") == 0);
+    CHECK(std::strcmp(format_copy_button_label("Copy", false), "Copy") == 0);
+    CHECK(std::strcmp(format_copy_button_label(nullptr, false), "Copy") == 0);
+    CHECK(std::strcmp(format_copy_button_label("", false), "Copy") == 0);
+    CHECK(std::strcmp(format_copy_button_label(nullptr, true), "Copied!") == 0);
   }
 
   std::remove(valid_reg.c_str());

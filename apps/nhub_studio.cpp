@@ -850,6 +850,7 @@ constexpr int ID_BTN_CHECK_BASE = 750;
 constexpr UINT_PTR ID_TIMER_REFRESH = 401;
 constexpr UINT_PTR ID_TIMER_QUICK_PROBE = 402;
 constexpr UINT_PTR ID_TIMER_SPINNER = 403;
+constexpr UINT_PTR ID_TIMER_COPY_SHA256 = 404;
 constexpr UINT WM_APP_INSTALL_DONE = WM_APP + 1;
 constexpr UINT WM_APP_SELF_UPDATE_DONE = WM_APP + 2;
 constexpr UINT WM_APP_ROW_CHECK_DONE = WM_APP + 3;
@@ -912,6 +913,7 @@ struct WinState {
   HWND btn_open_checksums = nullptr;
   HWND btn_next_asset = nullptr;
   HWND btn_copy_sha256 = nullptr;
+  bool sha256_copied = false;
   HWND btn_asset_prev = nullptr;
   HWND btn_asset_next = nullptr;
   size_t asset_page = 0U;
@@ -1871,6 +1873,14 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
       }
+      if (wp == ID_TIMER_COPY_SHA256) {
+        g_win.sha256_copied = false;
+        KillTimer(hwnd, ID_TIMER_COPY_SHA256);
+        if (g_win.btn_copy_sha256) {
+          InvalidateRect(g_win.btn_copy_sha256, nullptr, FALSE);
+        }
+        return 0;
+      }
       if (wp == ID_TIMER_QUICK_PROBE) {
         KillTimer(hwnd, ID_TIMER_QUICK_PROBE);
       }
@@ -2237,7 +2247,12 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g_win.status_text = copied ? ("Copied SHA-256 digest: " + digest)
                                    : "Failed to copy SHA-256 digest.";
         g_win.status_tone = action_result_tone(copied);
-        InvalidateRect(hwnd, nullptr, TRUE);
+        if (copied) {
+          g_win.sha256_copied = true;
+          SetTimer(hwnd, ID_TIMER_COPY_SHA256, 1500, nullptr);
+          if (g_win.btn_copy_sha256) InvalidateRect(g_win.btn_copy_sha256, nullptr, FALSE);
+        }
+        InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
       }
       if (id == ID_BTN_THEME) {
@@ -2509,6 +2524,18 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DRAWITEM: {
       const DRAWITEMSTRUCT *dis = reinterpret_cast<const DRAWITEMSTRUCT *>(lp);
       if (!dis || dis->CtlType != ODT_BUTTON) break;
+      if (static_cast<int>(dis->CtlID) == ID_BTN_COPY_SHA256) {
+        const std::wstring wlbl = utf8_to_wide(
+            format_copy_button_label("Copy SHA-256", g_win.sha256_copied));
+        nui::win32::draw_copy_button(
+            dis->hDC,
+            dis->rcItem,
+            wlbl.c_str(),
+            g_win.sha256_copied,
+            g_win.theme,
+            (dis->itemState & ODS_DISABLED) != 0U);
+        return TRUE;
+      }
       if (static_cast<int>(dis->CtlID) == ID_BTN_LIVE_PROBE_SWITCH) {
         FillRect(dis->hDC, &dis->rcItem, g_win.theme.br_bg);
         nui::win32::draw_switch(
@@ -2550,6 +2577,7 @@ LRESULT CALLBACK hub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       KillTimer(hwnd, ID_TIMER_REFRESH);
       KillTimer(hwnd, ID_TIMER_QUICK_PROBE);
       KillTimer(hwnd, ID_TIMER_SPINNER);
+      KillTimer(hwnd, ID_TIMER_COPY_SHA256);
 #ifdef NHUB_HAS_NUI
       g_win.theme.destroy();
 #endif
@@ -2829,12 +2857,14 @@ void on_sha_accordion_expanded(GObject *obj, GParamSpec *, gpointer data) {
     set_gtk_status(st, "No SHA-256 digest available to copy.", "err");
     return;
   }
+#ifndef NHUB_HAS_NUI
   GtkClipboard *clip = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
   if (!clip) {
     set_gtk_status(st, "Clipboard unavailable.", "err");
     return;
   }
   gtk_clipboard_set_text(clip, digest.c_str(), static_cast<gint>(digest.size()));
+#endif
   set_gtk_status(st, "Copied SHA-256 digest: " + digest, "ok");
 }
 
@@ -3725,7 +3755,9 @@ void update_gtk_release_card(GtkHubState *st) {
     if (!sha_block.empty()) {
       const ShaAccordionCopy acc = format_sha_accordion_copy(st->sha_expanded, st->release);
 #ifdef NHUB_HAS_NUI
-      GtkWidget *copy_btn = nui::gtk3::make_button("Copy SHA-256", NUI_BTN_SECONDARY);
+      const std::string copy_digest = primary_sha256_for_copy(st->release);
+      GtkWidget *copy_btn =
+          nui::gtk3::make_copy_button(copy_digest.c_str(), "Copy SHA-256", "Copied!");
       g_signal_connect(copy_btn, "clicked", G_CALLBACK(on_copy_release_sha256), st);
       GtkWidget *code_blk =
           nui::gtk3::make_code_block("SHA-256 Verification Digests", sha_block.c_str(), copy_btn);

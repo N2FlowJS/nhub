@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added unit and CLI regression tests covering multi-arch selection, overlong prefix rejection, and `.old` binary rollback on archives missing `bin/` executables (`nhub_suite`, `nhub_cli_smoke`).
 
 ### Added
+- **Shared `nui` `CopyButton` Integration for SHA-256 Verification in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
+  - Added `format_copy_button_label()` in `apps/studio_release.hpp` (verified in `nhub_studio_release_suite`) unifying idle/`"Copied!"` button labels across Linux and Win32 Studios.
+  - Upgraded the Linux GTK3 `Copy SHA-256` button inside the SHA-256 Verification Digests accordion to `nui::gtk3::make_copy_button()` (with `1500ms` green `"Copied!"` feedback and destroy-time timer cleanup).
+  - Upgraded the Windows Win32 `ID_BTN_COPY_SHA256` button to `nui::win32::draw_copy_button()` driven by `ID_TIMER_COPY_SHA256` (`1500ms`), cleaned up cleanly on `WM_DESTROY`.
+
 - **Shared `nui` Keyboard Shortcut (`Kbd`) Hints & Accelerators in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
   - Added `HubShortcutAction`, `HubShortcutHint`, `hub_shortcut_hint_count()`, `hub_shortcut_hints()`, `resolve_hub_shortcut()`, and `shortcut_target_filter()` in `apps/studio_release.hpp` (verified in `nhub_studio_release_suite`) supporting `Ctrl+R` / `F5` (reload registry), `Ctrl+U` (check all updates), `Ctrl+F` (focus search), `Ctrl+D` (toggle Light/Dark theme), and `Ctrl+1..3` (app filter modes).
   - Integrated `nui::gtk3::make_kbd_group()` (with GTK label fallback) right-aligned on the breadcrumb row and window `"key-press-event"` handling in Linux GTK3 `nhub-studio`.
