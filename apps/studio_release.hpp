@@ -1568,6 +1568,34 @@ inline AppFilterTagCopy format_app_filter_tag(
   return out;
 }
 
+struct HubAppAvatarCopy {
+  std::string label;
+  const char *tone;
+};
+
+inline HubAppAvatarCopy format_hub_app_avatar(
+    const std::string &app_id,
+    const char *tone) {
+  HubAppAvatarCopy out;
+  if (app_id == "nhub") {
+    out.label = "N Hub";
+  } else if (app_id == "nbase") {
+    out.label = "N Base";
+  } else if (app_id == "nflow") {
+    out.label = "N Flow";
+  } else if (app_id == "nui") {
+    out.label = "N UI";
+  } else {
+    out.label = app_id.empty() ? "N Hub" : app_id;
+  }
+  out.tone = (tone && (std::strcmp(tone, "ok") == 0 ||
+                       std::strcmp(tone, "warn") == 0 ||
+                       std::strcmp(tone, "err") == 0))
+                 ? tone
+                 : "neutral";
+  return out;
+}
+
 }  // namespace nhub_studio
 
 #endif /* NHUB_STUDIO_RELEASE_HPP */

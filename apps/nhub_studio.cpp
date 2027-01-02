@@ -1415,7 +1415,11 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     }
     const RowUpdateBadgeCopy scopy = format_row_update_status("nhub", true, 2U, 2U, self_st);
     const int sright = (w > 360) ? (w - 298) : (w - 36);
-    RECT sitem_rc = {32, 232, sright, 284};
+    const HubAppAvatarCopy sav = format_hub_app_avatar("nhub", scopy.tone);
+    const std::wstring w_sav = utf8_to_wide(sav.label);
+    RECT sav_rc = {32, 241, 66, 275};
+    nui::win32::draw_avatar(hdc, sav_rc, w_sav.c_str(), g_win.theme, nui_tone_from_name(sav.tone));
+    RECT sitem_rc = {74, 232, sright, 284};
     std::wstring sw_title = utf8_to_wide("nhub (This App)  \xE2\x80\x94  N2FlowJS/nhub");
     std::wstring sw_sub = utf8_to_wide(scopy.detail);
     std::wstring sw_badge = utf8_to_wide(scopy.badge);
@@ -3421,7 +3425,11 @@ void populate_self_card(GtkHubState *st) {
   gtk_box_pack_start(GTK_BOX(card), h, FALSE, FALSE, 0);
 #endif
   GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+  const HubAppAvatarCopy sav = format_hub_app_avatar("nhub", scopy.tone);
 #ifdef NHUB_HAS_NUI
+  GtkWidget *self_av = nui::gtk3::make_avatar(sav.label.c_str(), nui_tone_from_name(sav.tone), 36);
+  gtk_widget_set_valign(self_av, GTK_ALIGN_CENTER);
+  gtk_box_pack_start(GTK_BOX(row), self_av, FALSE, FALSE, 0);
   GtkWidget *summary = nui::gtk3::make_list_item(
       "nhub  (N2FlowJS/nhub)",
       scopy.detail.c_str(),

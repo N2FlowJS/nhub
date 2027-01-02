@@ -768,6 +768,16 @@ int main() {
     CHECK(ft_inst.label == "Installed: 2/3" && std::strcmp(ft_inst.tone, "warn") == 0);
     const auto ft_run = format_app_filter_tag(AppFilterMode::RUNNING, 1U, 3U);
     CHECK(ft_run.label == "Running: 1/3" && std::strcmp(ft_run.tone, "ok") == 0);
+
+    /* Shared Avatar helper */
+    const auto av_hub = format_hub_app_avatar("nhub", "ok");
+    CHECK(av_hub.label == "N Hub" && std::strcmp(av_hub.tone, "ok") == 0);
+    const auto av_base = format_hub_app_avatar("nbase", "warn");
+    CHECK(av_base.label == "N Base" && std::strcmp(av_base.tone, "warn") == 0);
+    const auto av_flow = format_hub_app_avatar("nflow", "err");
+    CHECK(av_flow.label == "N Flow" && std::strcmp(av_flow.tone, "err") == 0);
+    const auto av_fb = format_hub_app_avatar("", "invalid");
+    CHECK(av_fb.label == "N Hub" && std::strcmp(av_fb.tone, "neutral") == 0);
   }
 
   std::remove(valid_reg.c_str());

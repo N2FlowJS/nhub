@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added unit and CLI regression tests covering multi-arch selection, overlong prefix rejection, and `.old` binary rollback on archives missing `bin/` executables (`nhub_suite`, `nhub_cli_smoke`).
 
 ### Added
+- **Shared `nui` `Avatar` Self-Card Indicator in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
+  - Added `HubAppAvatarCopy` and `format_hub_app_avatar()` in `apps/studio_release.hpp` (tested in `nhub_studio_release_suite`) mapping ecosystem app IDs to two-word initials labels (`N Hub`, `N Base`, `N Flow`, `N UI`) and normalized semantic tones.
+  - Integrated `nui::gtk3::make_avatar()` on Linux GTK3 and `nui::win32::draw_avatar()` on Windows Win32 inside the dedicated `nhub (This App)` self-update card.
+
 - **Shared `nui` `Tag` App Filter Indicator in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
   - Added `AppFilterTagCopy` and `format_app_filter_tag()` in `apps/studio_release.hpp` (verified in `nhub_studio_release_suite`) mapping `AppFilterMode` and match counts to semantic labels and tones (`All: V/T`, `Installed: V/T`, `Running: V/T`).
   - Integrated `nui::gtk3::make_tag()` (with GTK fallback) inside `app_filter_tag_slot` on the Linux GTK3 toolbar synced in `sync_gtk_app_filter_chips()`, and `nui::win32::draw_tag()` on the Windows Win32 filter header.
