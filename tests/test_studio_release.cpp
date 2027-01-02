@@ -760,6 +760,14 @@ int main() {
     CHECK(std::strcmp(format_copy_button_label(nullptr, false), "Copy") == 0);
     CHECK(std::strcmp(format_copy_button_label("", false), "Copy") == 0);
     CHECK(std::strcmp(format_copy_button_label(nullptr, true), "Copied!") == 0);
+
+    /* Shared Tag filter summary helper */
+    const auto ft_all = format_app_filter_tag(AppFilterMode::ALL, 3U, 3U);
+    CHECK(ft_all.label == "All Apps: 3/3" && std::strcmp(ft_all.tone, "neutral") == 0);
+    const auto ft_inst = format_app_filter_tag(AppFilterMode::INSTALLED, 2U, 3U);
+    CHECK(ft_inst.label == "Installed: 2/3" && std::strcmp(ft_inst.tone, "warn") == 0);
+    const auto ft_run = format_app_filter_tag(AppFilterMode::RUNNING, 1U, 3U);
+    CHECK(ft_run.label == "Running: 1/3" && std::strcmp(ft_run.tone, "ok") == 0);
   }
 
   std::remove(valid_reg.c_str());

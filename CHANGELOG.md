@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added unit and CLI regression tests covering multi-arch selection, overlong prefix rejection, and `.old` binary rollback on archives missing `bin/` executables (`nhub_suite`, `nhub_cli_smoke`).
 
 ### Added
+- **Shared `nui` `Tag` App Filter Indicator in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
+  - Added `AppFilterTagCopy` and `format_app_filter_tag()` in `apps/studio_release.hpp` (verified in `nhub_studio_release_suite`) mapping `AppFilterMode` and match counts to semantic labels and tones (`All: V/T`, `Installed: V/T`, `Running: V/T`).
+  - Integrated `nui::gtk3::make_tag()` (with GTK fallback) inside `app_filter_tag_slot` on the Linux GTK3 toolbar synced in `sync_gtk_app_filter_chips()`, and `nui::win32::draw_tag()` on the Windows Win32 filter header.
+
 - **Shared `nui` `CopyButton` Integration for SHA-256 Verification in `nhub-studio` (`apps/studio_release.hpp`, `apps/nhub_studio.cpp`, `tests/test_studio_release.cpp`)**:
   - Added `format_copy_button_label()` in `apps/studio_release.hpp` (verified in `nhub_studio_release_suite`) unifying idle/`"Copied!"` button labels across Linux and Win32 Studios.
   - Upgraded the Linux GTK3 `Copy SHA-256` button inside the SHA-256 Verification Digests accordion to `nui::gtk3::make_copy_button()` (with `1500ms` green `"Copied!"` feedback and destroy-time timer cleanup).

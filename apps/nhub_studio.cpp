@@ -1392,12 +1392,13 @@ void paint_hub_window(HWND hwnd, HDC hdc) {
     }
     const int summary_left = (w >= 860) ? (w - 116) : ((w >= 640) ? 568 : (chip_rc[2].right + 12));
     if (w - 20 > summary_left) {
-      std::string match_str =
-          std::to_string(vis) + " / " + std::to_string(g_win.snap.apps.size()) + " apps";
-      SelectObject(hdc, g_win.theme.font_ui);
-      SetTextColor(hdc, p.text_muted);
-      RECT mrc = {summary_left, 188, w - 20, 214};
-      DrawTextA(hdc, match_str.c_str(), -1, &mrc, DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+      const AppFilterTagCopy ftag =
+          format_app_filter_tag(g_win.app_filter, vis, g_win.snap.apps.size());
+      const std::wstring wftag = utf8_to_wide(ftag.label);
+      const int avail_w = (w - 20) - summary_left;
+      const int tag_w = (avail_w > 112) ? 112 : avail_w;
+      RECT trc = {(w - 20) - tag_w, 190, w - 20, 212};
+      nui::win32::draw_tag(hdc, trc, wftag.c_str(), g_win.theme, nui_tone_from_name(ftag.tone), false);
     }
   }
 
@@ -2713,6 +2714,7 @@ struct GtkHubState {
   GtkWidget *filter_combo = nullptr;
   std::vector<GtkWidget *> filter_chips;
   GtkWidget *live_probe_switch = nullptr;
+  GtkWidget *app_filter_tag_slot = nullptr;
   GtkWidget *app_match_lbl = nullptr;
   GtkWidget *apps_box = nullptr;
   GtkWidget *kpi_count = nullptr;
@@ -3319,6 +3321,19 @@ void sync_gtk_app_filter_chips(GtkHubState *st, size_t visible) {
   if (st->app_match_lbl) {
     std::string mlbl = std::to_string(visible) + " / " + std::to_string(st->snap.apps.size()) + " apps";
     gtk_label_set_text(GTK_LABEL(st->app_match_lbl), mlbl.c_str());
+  }
+  if (st->app_filter_tag_slot) {
+    clear_gtk_container(st->app_filter_tag_slot);
+    const AppFilterTagCopy ftag =
+        format_app_filter_tag(st->app_filter, visible, st->snap.apps.size());
+#ifdef NHUB_HAS_NUI
+    GtkWidget *tw = nui::gtk3::make_tag(ftag.label.c_str(), nui_tone_from_name(ftag.tone), false, nullptr);
+#else
+    GtkWidget *tw = gtk_label_new(ftag.label.c_str());
+#endif
+    gtk_widget_set_valign(tw, GTK_ALIGN_CENTER);
+    gtk_box_pack_start(GTK_BOX(st->app_filter_tag_slot), tw, FALSE, FALSE, 0);
+    gtk_widget_show_all(st->app_filter_tag_slot);
   }
 }
 
@@ -4325,6 +4340,7 @@ int main(int argc, char **argv) {
     static const char *const kChipLabels[3] = {
         app_filter_chip_label(0), app_filter_chip_label(1), app_filter_chip_label(2)};
     st.app_match_lbl = gtk_label_new("0 / 0 apps");
+    st.app_filter_tag_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     GtkWidget *chip_right = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
 #ifdef NHUB_HAS_NUI
     GtkWidget *chip_group = nui::gtk3::make_chip_group(kChipLabels, 3U, 0U, &st.filter_chips);
@@ -4332,6 +4348,7 @@ int main(int argc, char **argv) {
     g_signal_connect(st.live_probe_switch, "notify::active", G_CALLBACK(on_gtk_live_probe_notify), &st);
     gtk_style_context_add_class(gtk_widget_get_style_context(st.app_match_lbl), "nui-muted");
     gtk_box_pack_start(GTK_BOX(chip_right), probe_sw, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(chip_right), st.app_filter_tag_slot, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(chip_right), st.app_match_lbl, FALSE, FALSE, 0);
     GtkWidget *chip_row = nui::gtk3::make_toolbar(chip_group, chip_right);
 #else
